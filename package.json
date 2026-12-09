@@ -1,0 +1,27 @@
+{
+  "name": "codex-tokentools",
+  "version": "0.1.0",
+  "description": "Zero-intrusion Linux telemetry HUD, usage overview, multi-bucket quota forecast, and pricing panel for Codex Desktop.",
+  "type": "module",
+  "license": "MIT",
+  "author": "wwqyggs <2280608433@qq.com> (https://github.com/wwqyggs)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wwqyggs/codex-tokentools.git"
+  },
+  "homepage": "https://github.com/wwqyggs/codex-tokentools#readme",
+  "bugs": {
+    "url": "https://github.com/wwqyggs/codex-tokentools/issues"
+  },
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "bin": {
+    "codex-tokentoolsd": "./bin/codex-tokentoolsd.mjs"
+  },
+  "scripts": {
+    "start": "node ./bin/codex-tokentoolsd.mjs",
+    "check": "node ./scripts/verify.mjs",
+    "test": "node ./scripts/verify.mjs"
+  }
+}
