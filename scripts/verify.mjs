@@ -11,7 +11,7 @@
  * 6) 安装与运维回归：Exec=env 前缀参数注入位置、大小写 NO_PROXY 合并、自定义端口贯通、拼错 --keep-setting 中止防误删、PID cmdline 防误杀、用户手工编辑 .desktop 原位解包保留
  */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   appendFileSync,
   chmodSync,
@@ -21,9 +21,10 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
@@ -50,7 +51,8 @@ import {
   injectCdpArgsAfterBinary,
   rewriteDesktopContent,
   stopVerifiedDaemon,
-  unwrapDesktopContent
+  unwrapDesktopContent,
+  waitForExitingCodexSingleton
 } from '../lib/desktop-entry.mjs';
 import { buildInjectedClientScript, buildStandalonePageHtml } from '../ui/injected-hud.mjs';
 
@@ -210,15 +212,18 @@ async function runSuite1Quota() {
     assert.ok(repMedium.primary.forecast.estimatedFullUsd > 0);
     assert.equal(repMedium.primary.forecast.remainingSteps, 80);
 
-    // 1F: 曲线在重置边界处自动断线，且降采样保留 97% 尖峰
+    // 1F: 曲线在重置边界处自动断线；同窗口并发子 Agent 抖动（61% -> 58% -> 66%）不误切碎段，且降采样保留 97% 尖峰
     const segSamples = [
       { tsMs: now - 4 * 3600_000, primary: { usedPercent: 20, resetsAtMs: now - 2 * 3600_000 } },
-      { tsMs: now - 3 * 3600_000, primary: { usedPercent: 88, resetsAtMs: now - 2 * 3600_000 } },
+      { tsMs: now - 3 * 3600_000, primary: { usedPercent: 61, resetsAtMs: now - 2 * 3600_000 } },
+      { tsMs: now - 3 * 3600_000 + 2000, primary: { usedPercent: 58, resetsAtMs: now - 2 * 3600_000 } },
+      { tsMs: now - 3 * 3600_000 + 8000, primary: { usedPercent: 88, resetsAtMs: now - 2 * 3600_000 } },
       { tsMs: now - 1 * 3600_000, primary: { usedPercent: 12, resetsAtMs: now + 3 * 3600_000 } },
       { tsMs: now - 1800_000,     primary: { usedPercent: 34, resetsAtMs: now + 3 * 3600_000 } }
     ];
     const segs = buildSegmentedCurve(segSamples, 'primary', now);
-    assert.equal(segs.length, 2, 'Curve must break across reset boundary');
+    assert.equal(segs.length, 2, 'Curve must break across reset boundary without splintering on same-window jitter');
+    assert.equal(segs[0][2].pct, 61, 'Same-window subagent dip (61 -> 58) must be monotonically smoothed');
 
     const denseWithSpike = Array.from({ length: 120 }, (_, i) => ({
       tsMs: now - (120 - i) * 60_000,
@@ -756,8 +761,101 @@ async function runSuite6InstallerLifecycle() {
       env: { ...envInstall, NO_PROXY: 'corp.internal', no_proxy: 'git.local', CODEX_TOKENTOOLS_NODE: process.execPath },
       encoding: 'utf8'
     });
-    // 立即清理包装器顺手后台拉起的守护进程
+    // 立即清理包装器脱离 scope 启动的测试守护进程（短暂等待 pid 文件落盘以免孤儿滞留）
+    const testPidFile = join(fakeHome, '.config/codex-tokentools/daemon.pid');
+    for (let i = 0; i < 15 && !existsSync(testPidFile); i++) {
+      await new Promise((r) => setTimeout(r, 80));
+    }
     execFileSync(join(fakeHome, '.local/bin/codex-tokentools'), ['stop'], { env: envInstall, stdio: 'pipe' });
+
+    // 6D: 回归验证 SingletonLock 退出收尾等待（防关后再开需点两下）
+    const codexProfileDir = join(fakeHome, '.config/Codex');
+    mkdirSync(codexProfileDir, { recursive: true });
+    // 1) 无锁文件直接零阻塞通过
+    const noLockRes = await waitForExitingCodexSingleton({ userDataDir: codexProfileDir });
+    assert.equal(noLockRes.waited, false);
+    assert.equal(noLockRes.reason, 'no_lock');
+
+    // 2) 模拟正在 350ms 后退出的旧进程：若判定为活跃 UI 则不等待；若判定为无 UI/无 app-server 则等待其自然退出
+    const dyingChild = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 350);'], { stdio: 'ignore' });
+    const lockPath = join(codexProfileDir, 'SingletonLock');
+    symlinkSync(`${hostname()}-${dyingChild.pid}`, lockPath);
+    try {
+      const activeUiRes = await waitForExitingCodexSingleton({
+        userDataDir: codexProfileDir,
+        minAgeMs: 0,
+        matchCmdRe: null,
+        probeCdpFn: async () => 'has_ui',
+        hasAppServerFn: () => true,
+        hasVisibleWindowFn: () => false
+      });
+      assert.equal(activeUiRes.waited, false);
+      assert.equal(activeUiRes.reason, 'active_ui');
+
+      const visibleWinRes = await waitForExitingCodexSingleton({
+        userDataDir: codexProfileDir,
+        minAgeMs: 0,
+        matchCmdRe: null,
+        probeCdpFn: async () => 'unreachable',
+        hasAppServerFn: () => false,
+        hasVisibleWindowFn: () => true
+      });
+      assert.equal(visibleWinRes.waited, false);
+      assert.equal(visibleWinRes.reason, 'visible_window');
+
+      const stillBootingRes = await waitForExitingCodexSingleton({
+        userDataDir: codexProfileDir,
+        minAgeMs: 60_000,
+        matchCmdRe: null,
+        probeCdpFn: async () => 'no_ui',
+        hasAppServerFn: () => false,
+        hasVisibleWindowFn: () => false
+      });
+      assert.equal(stillBootingRes.waited, false);
+      assert.equal(stillBootingRes.reason, 'still_starting');
+
+      const waitedRes = await waitForExitingCodexSingleton({
+        userDataDir: codexProfileDir,
+        minAgeMs: 0,
+        passiveWaitMs: 1200,
+        pollMs: 50,
+        maxWaitMs: 3000,
+        matchCmdRe: null,
+        probeCdpFn: async () => 'no_ui',
+        hasAppServerFn: () => false,
+        hasVisibleWindowFn: () => false
+      });
+      assert.equal(waitedRes.waited, true, 'Must wait for exiting SingletonLock owner to release lock');
+      assert.equal(waitedRes.nudged, false, 'Naturally exiting process must not need SIGTERM');
+      assert.equal(waitedRes.exited, true, 'Must observe exiting owner finish cleanly');
+    } finally {
+      try { dyingChild.kill('SIGKILL'); } catch {}
+      rmSync(lockPath, { force: true });
+    }
+
+    // 3) 模拟关窗且 app-server 已停后仍卡死在后台不退出的旧进程：被动等待超时后温和发 SIGTERM 帮助收尾退出
+    const hungChild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { stdio: 'ignore' });
+    symlinkSync(`${hostname()}-${hungChild.pid}`, lockPath);
+    try {
+      const hungRes = await waitForExitingCodexSingleton({
+        userDataDir: codexProfileDir,
+        minAgeMs: 0,
+        passiveWaitMs: 150,
+        nudgeWaitMs: 2000,
+        maxWaitMs: 2500,
+        pollMs: 40,
+        matchCmdRe: null,
+        probeCdpFn: async () => 'unreachable',
+        hasAppServerFn: () => false,
+        hasVisibleWindowFn: () => false
+      });
+      assert.equal(hungRes.waited, true);
+      assert.equal(hungRes.nudged, true, 'Hung shutdown process must receive graceful SIGTERM');
+      assert.equal(hungRes.exited, true, 'Hung shutdown process must exit cleanly after SIGTERM');
+    } finally {
+      try { hungChild.kill('SIGKILL'); } catch {}
+      rmSync(lockPath, { force: true });
+    }
 
     assert.ok(launchOut.includes('corp.internal') && launchOut.includes('git.local') && launchOut.includes('127.0.0.1'), 'Both NO_PROXY and no_proxy entries must be merged');
     assert.ok(launchOut.includes('ARGS=--remote-debugging-port=19529 --remote-debugging-address=127.0.0.1 --proxy-server=http://127.0.0.1:8888 --extra'), `Unexpected launch args: ${launchOut}`);

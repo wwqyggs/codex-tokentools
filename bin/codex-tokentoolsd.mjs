@@ -135,10 +135,14 @@ async function main() {
     })
   });
 
-  sessionIndex.scan({ force: true }).catch(() => {});
   cdpManager.start();
-
   log('info', `codex-tokentoolsd v${APP_VERSION} (${lifecycleMode}) ready at http://${paths.httpHost}:${paths.httpPort}, CDP ${paths.cdpHost}:${paths.cdpPort}`);
+
+  // 延后一个事件循环再做首次全量历史扫描，避免同步读取大文件阻塞首轮 CDP 挂载与健康检查响应
+  const initScanTimer = setTimeout(() => {
+    sessionIndex.scan({ force: true }).catch(() => {});
+  }, 60);
+  initScanTimer.unref?.();
 
   let shuttingDown = false;
   const shutdown = async (signal) => {

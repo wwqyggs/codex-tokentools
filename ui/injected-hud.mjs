@@ -87,7 +87,7 @@ const SHARED_CSS = `
   place-items: center;
   cursor: pointer;
   pointer-events: auto;
-  z-index: 2147483000;
+  z-index: 41;
   box-shadow: var(--shadow-sm);
   transition: border-color 0.15s, background 0.15s, transform 0.12s;
   padding: 0;
@@ -147,7 +147,7 @@ const SHARED_CSS = `
 .ctt-hud-dock {
   position: fixed;
   box-sizing: border-box;
-  z-index: 2147482900;
+  z-index: 1;
   pointer-events: auto;
   display: flex;
   align-items: center;
@@ -189,10 +189,14 @@ const SHARED_CSS = `
   font-variant-numeric: tabular-nums;
   transition: background 0.14s, border-color 0.14s, color 0.14s;
 }
-.ctt-pill:hover {
+.ctt-pill:hover, .ctt-pill.is-pinned {
   background: var(--bg-hover);
   border-color: var(--border-strong);
   color: var(--text);
+}
+.ctt-pill.is-pinned {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .ctt-pill strong { color: var(--text); font-weight: 600; }
 .ctt-pill.is-streaming {
@@ -226,12 +230,12 @@ const SHARED_CSS = `
   background: var(--accent-soft);
 }
 
-/* Hover Popovers */
+/* Hover & Click-Pinned Popovers（带底部透明悬停桥接，鼠标移入不消失且可交互） */
 .ctt-popover {
   position: absolute;
   bottom: calc(100% + 9px);
   left: 0;
-  width: min(324px, calc(100vw - 24px));
+  width: min(338px, calc(100vw - 24px));
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: 12px;
@@ -242,15 +246,27 @@ const SHARED_CSS = `
   transform: translateY(5px);
   transition: opacity 0.14s, transform 0.14s, visibility 0.14s;
   pointer-events: none;
-  z-index: 2147483050;
+  z-index: 1;
   color: var(--text);
   white-space: normal;
+  cursor: default;
 }
+.ctt-popover::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -14px;
+  height: 14px;
+}
+.ctt-popover.ctt-pop-wide { width: min(376px, calc(100vw - 24px)); }
 .ctt-popover.align-right { left: auto; right: 0; }
-.ctt-pill:hover .ctt-popover {
+.ctt-pill:hover .ctt-popover,
+.ctt-pill.is-pinned .ctt-popover {
   opacity: 1;
   visibility: visible;
   transform: translateY(0);
+  pointer-events: auto;
 }
 .ctt-pop-head {
   display: flex;
@@ -259,13 +275,76 @@ const SHARED_CSS = `
   margin-bottom: 7px;
   font-size: 12px;
   font-weight: 600;
+  gap: 8px;
+}
+.ctt-pop-head-right {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 .ctt-pop-sub {
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 500;
   font-family: var(--font-mono);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.ctt-pop-pin-btn {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.ctt-pop-pin-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.ctt-pop-pin-btn.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.ctt-spd-detail {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  margin-bottom: 8px;
+  font-size: 11px;
+}
+.ctt-spd-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.ctt-quota-hover-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+  font-variant-numeric: tabular-nums;
 }
 .ctt-bar-stack {
   height: 7px;
@@ -712,9 +791,17 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     activeContextKey: '',
     inFlightTelemetryEpoch: -1,
     inFlightStateEpoch: -1,
-    // 主动查询额度状态横幅
+    // 主动查询额度状态横幅与交互视图
     syncingQuota: false,
     quotaRefreshNotice: null,
+    quotaChartMode: 'compact', // 'compact'（压缩长空闲段）| '24h' | '48h'
+    quotaHoverIdx: -1,
+    quotaChartTimeline: [],
+    // 底栏弹卡点击固定与速率曲线交互状态
+    pinnedPopover: null, // 'ctx' | 'speed' | null
+    selectedSpeedIdx: -1,
+    lastSpeedSig: '',
+    lastSpeedGeo: null,
     // CSS 草稿版本号用于保留保存期间继续输入的内容
     cssDirty: false,
     cssDraftVer: 0,
@@ -727,9 +814,11 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
 
   const host = document.createElement('div');
   host.id = HOST_ID;
+  // HUD 低于 Codex 浮层，侧栏入口高于原生侧栏 (40)、低于原生提示 (50)。
+  // 主面板单独使用较高层叠级，打开时仍能正常显示遮罩并接收焦点。
   host.style.cssText = STANDALONE
     ? 'display:block;min-height:100vh;'
-    : 'position:fixed;inset:0;pointer-events:none;z-index:2147482800;';
+    : 'display:contents;pointer-events:none;';
   (document.body || document.documentElement).appendChild(host);
   const shadow = host.attachShadow({ mode: 'open' });
 
@@ -992,7 +1081,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
             <svg class="ctt-hide-narrow" width="42" height="14" viewBox="0 0 42 14" style="margin-left:1px;">
               <polyline id="cttSpark" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points="1,12 41,12" />
             </svg>
-            <div class="ctt-popover" id="cttPopSpeed"></div>
+            <div class="ctt-popover ctt-pop-wide" id="cttPopSpeed"></div>
           </div>
         </div>
 
@@ -1247,6 +1336,16 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     return ui.state?.quota || ui.state?.quotaSummary || {};
   }
 
+  function quotaGroupLabel(limitId, limitName) {
+    if (!limitId || limitId === 'codex') return 'Codex 主额度';
+    return limitName || limitId;
+  }
+
+  function activeQuotaGroupLabel(quota) {
+    const active = quota.buckets?.find((group) => group.limitId === quota.activeLimitId);
+    return quotaGroupLabel(quota.activeLimitId, active?.limitName);
+  }
+
   function renderHud() {
     renderConnectionState();
     if (STANDALONE || !ui.state) return;
@@ -1302,10 +1401,17 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
               ? \`<div class="ctt-pop-row"><span class="ctt-legend"><i class="ctt-dot" style="background:var(--amber)"></i>推理思考(单独统计)</span><strong>\${fmtTokens(ctx.reasoning)}</strong></div>\`
               : \`<div class="ctt-pop-row"><span class="ctt-legend"><i class="ctt-dot" style="background:var(--amber)"></i>推理思考</span><strong>0</strong></div>\`);
 
+      const ctxPinBtn = ui.pinnedPopover === 'ctx'
+        ? '<button type="button" class="ctt-pop-pin-btn active" data-unpin-pop="ctx" title="取消固定">已固定 ✕</button>'
+        : '<button type="button" class="ctt-pop-pin-btn" data-pin-pop="ctx" title="点击固定悬浮窗">固定</button>';
+
       $('#cttPopCtx').innerHTML = \`
         <div class="ctt-pop-head">
-          <span>当前上下文占用：\${fmtTokens(ctx.used)} / \${fmtTokens(ctx.window)} (\${pct}%)</span>
-          <span class="ctt-pop-sub">\${esc(cur.model || 'codex')}</span>
+          <span>当前上下文：\${fmtTokens(ctx.used)} / \${fmtTokens(ctx.window)} (\${pct}%)</span>
+          <span class="ctt-pop-head-right">
+            <span class="ctt-pop-sub">\${esc(cur.model || 'codex')}</span>
+            \${ctxPinBtn}
+          </span>
         </div>
         <div style="font-size:11px;color:var(--text-muted);margin-bottom:6px;">
           上一请求 Token 构成（共 \${fmtTokens(ctx.lastStepTotal)}\${cur.segmentCount > 1 ? ' · 已合并 ' + cur.segmentCount + ' 份分段日志' : ''}）
@@ -1336,12 +1442,18 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       $('#cttCtxText').textContent = statusLabel;
       $('#cttCtxPct').textContent = '';
       $('#cttCacheBadge').textContent = '缓存 --';
-      $('#cttPopCtx').innerHTML = cur.matchStatus === 'ambiguous'
-        ? '<div style="color:var(--amber);font-size:12px;">检测到多个同名聊天且当前 URL 未暴露唯一会话 ID，为防止数据串台暂不绑定；发送新消息后将自动识别。</div>'
-        : '<div style="color:var(--text-muted);font-size:12px;">当前对话尚无已完成的 Token 记录，发送首条消息后自动展示上下文占用与构成拆解。</div>';
+      const emptyPinBtn = ui.pinnedPopover === 'ctx'
+        ? '<button type="button" class="ctt-pop-pin-btn active" data-unpin-pop="ctx">已固定 ✕</button>'
+        : '';
+      $('#cttPopCtx').innerHTML = \`
+        <div class="ctt-pop-head"><span>上下文窗口</span>\${emptyPinBtn}</div>
+        \${cur.matchStatus === 'ambiguous'
+          ? '<div style="color:var(--amber);font-size:12px;">检测到多个同名聊天且当前 URL 未暴露唯一会话 ID，为防止数据串台暂不绑定；发送新消息后将自动识别。</div>'
+          : '<div style="color:var(--text-muted);font-size:12px;">当前对话尚无已完成的 Token 记录，发送首条消息后自动展示上下文占用与构成拆解。</div>'}
+      \`;
     }
 
-    // 2. 速率胶囊（区分流式输出、等待工具、思考中与空闲；严格按最新步 method 和 ttftType 标注）
+    // 2. 速率胶囊（支持点击固定停留 + 鼠标沿曲线查看各时间点速率/缓存/首字/耗时）
     const pillSp = $('#cttPillSpeed');
     const act = sp.activityState || 'idle';
     pillSp?.classList.toggle('is-streaming', act === 'streaming');
@@ -1366,34 +1478,106 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       $('#cttSpark')?.setAttribute('points', '1,12 41,12');
     }
 
-    const bigPts = hist.length >= 2
-      ? hist.map((h, i) => ((i / (hist.length - 1)) * 280).toFixed(1) + ',' + (62 - Math.min(54, ((h.tps || 0) / maxTps) * 54)).toFixed(1)).join(' ')
-      : '0,56 280,56';
-    const bigCachePts = hist.length >= 2
-      ? hist.map((h, i) => ((i / (hist.length - 1)) * 280).toFixed(1) + ',' + (62 - Math.min(54, ((h.cacheHitPct || 0) / 100) * 54)).toFixed(1)).join(' ')
-      : '0,56 280,56';
-
     const actText = act === 'streaming' ? '模型流式输出中' : act === 'waiting_tool' ? '等待本地工具返回' : act === 'running' ? '请求处理中' : '空闲';
-    const methodText = sp.method === 'logs_sqlite' ? '最新步：已剔除工具耗时' : sp.method === 'rollout_ts' ? '最新步：按 rollout 时间估算' : '等待首轮';
+    const spdSig = [
+      act,
+      ui.pinnedPopover === 'speed' ? '1' : '0',
+      hist.length,
+      hist.map((h) => (h.tsMs || 0) + ':' + (h.tps || 0) + ':' + (h.cacheHitPct || 0)).join(',')
+    ].join('|');
 
-    $('#cttPopSpeed').innerHTML = \`
-      <div class="ctt-pop-head">
-        <span>生成速率与缓存曲线（\${actText}）</span>
-        <span class="ctt-pop-sub">\${methodText}</span>
-      </div>
-      <svg width="100%" height="68" viewBox="0 0 280 68" style="display:block;margin-bottom:8px;">
-        <line x1="0" y1="16" x2="280" y2="16" stroke="var(--border)" stroke-dasharray="3 3" />
-        <line x1="0" y1="42" x2="280" y2="42" stroke="var(--border)" stroke-dasharray="3 3" />
-        <polyline fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="\${bigPts}" />
-        <polyline fill="none" stroke="var(--green)" stroke-width="1.5" stroke-dasharray="4 3" points="\${bigCachePts}" />
-      </svg>
-      <div class="ctt-pop-grid">
-        <div class="ctt-pop-row"><span class="ctt-legend"><i class="ctt-dot" style="background:var(--accent)"></i>最新步速率</span><strong>\${sp.tps > 0 ? sp.tps.toFixed(1) + ' tok/s' : '--'}</strong></div>
-        <div class="ctt-pop-row"><span class="ctt-legend"><i class="ctt-dot" style="background:var(--green)"></i>\${sp.ttftType === 'first_visible_token' ? '首字耗时' : '首响估算'}</span><strong>\${sp.ttftMs > 0 ? (sp.ttftMs / 1000).toFixed(2) + ' s' : '--'}</strong></div>
-        <div class="ctt-pop-row"><span class="ctt-legend">纯生成耗时</span><strong>\${sp.lastDurationMs > 0 ? (sp.lastDurationMs / 1000).toFixed(1) + ' s' : '--'}</strong></div>
-        <div class="ctt-pop-row"><span class="ctt-legend">最近步数</span><strong>\${hist.length} 步</strong></div>
-      </div>
-    \`;
+    const popSpeedEl = $('#cttPopSpeed');
+    if (popSpeedEl && spdSig !== ui.lastSpeedSig) {
+      ui.lastSpeedSig = spdSig;
+      const padL = 32;
+      const padR = 10;
+      const plotW = 340 - padL - padR; // 298
+      const topY = 12;
+      const botY = 74;
+      const plotH = botY - topY; // 62
+
+      const geoPts = hist.map((h, i) => {
+        const x = hist.length === 1 ? (padL + plotW / 2) : (padL + (i / (hist.length - 1)) * plotW);
+        const yTps = botY - Math.min(plotH, ((h.tps || 0) / maxTps) * plotH);
+        const yCache = botY - Math.min(plotH, ((h.cacheHitPct || 0) / 100) * plotH);
+        return {
+          idx: i,
+          x: Number(x.toFixed(1)),
+          yTps: Number(yTps.toFixed(1)),
+          yCache: Number(yCache.toFixed(1)),
+          step: h
+        };
+      });
+      ui.lastSpeedGeo = geoPts;
+      if (ui.selectedSpeedIdx < 0 || ui.selectedSpeedIdx >= geoPts.length) {
+        ui.selectedSpeedIdx = geoPts.length - 1;
+      }
+
+      const tpsLine = geoPts.map((p) => p.x + ',' + p.yTps).join(' ');
+      const cacheLine = geoPts.map((p) => p.x + ',' + p.yCache).join(' ');
+      const areaPath = geoPts.length >= 2
+        ? ('M' + geoPts[0].x + ',' + botY + ' ' + geoPts.map((p) => 'L' + p.x + ',' + p.yTps).join(' ') + ' L' + geoPts[geoPts.length - 1].x + ',' + botY + ' Z')
+        : '';
+
+      const nodesSvg = geoPts.map((p) =>
+        \`<circle cx="\${p.x}" cy="\${p.yTps}" r="2.7" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="1.6" />\`
+      ).join('');
+
+      const hitStripsSvg = geoPts.map((p, i) => {
+        const prevX = i === 0 ? padL : (geoPts[i - 1].x + p.x) / 2;
+        const nextX = i === geoPts.length - 1 ? (padL + plotW) : (p.x + geoPts[i + 1].x) / 2;
+        const w = Math.max(8, nextX - prevX);
+        return \`<rect x="\${prevX.toFixed(1)}" y="\${topY - 4}" width="\${w.toFixed(1)}" height="\${plotH + 10}" fill="transparent" style="cursor:pointer;" data-spd-idx="\${i}" />\`;
+      }).join('');
+
+      const tStart = hist.length ? fmtTimeHms(hist[0].tsMs) : '--:--:--';
+      const tEnd = hist.length ? fmtTimeHms(hist[hist.length - 1].tsMs) : '--:--:--';
+      const tMid = hist.length >= 3 ? fmtTimeHms(hist[Math.floor(hist.length / 2)].tsMs) : '';
+
+      const spdPinBtn = ui.pinnedPopover === 'speed'
+        ? '<button type="button" class="ctt-pop-pin-btn active" data-unpin-pop="speed" title="取消固定">已固定 ✕</button>'
+        : '<button type="button" class="ctt-pop-pin-btn" data-pin-pop="speed" title="点击固定悬浮窗">固定</button>';
+
+      popSpeedEl.innerHTML = \`
+        <div class="ctt-pop-head">
+          <span>生成速率曲线（\${actText}）</span>
+          <span class="ctt-pop-head-right">\${spdPinBtn}</span>
+        </div>
+        \${geoPts.length >= 1 ? \`
+          <svg id="cttSpdSvg" width="100%" height="94" viewBox="0 0 340 94" style="display:block;margin-bottom:7px;">
+            <defs>
+              <linearGradient id="cttSpdGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.24" />
+                <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.02" />
+              </linearGradient>
+            </defs>
+            <line x1="\${padL}" y1="\${topY}" x2="\${padL + plotW}" y2="\${topY}" stroke="var(--border)" stroke-dasharray="3 3" />
+            <line x1="\${padL}" y1="\${topY + plotH / 2}" x2="\${padL + plotW}" y2="\${topY + plotH / 2}" stroke="var(--border)" stroke-dasharray="3 3" />
+            <line x1="\${padL}" y1="\${botY}" x2="\${padL + plotW}" y2="\${botY}" stroke="var(--border)" />
+            <text x="2" y="\${topY + 4}" font-size="9" fill="var(--text-muted)">\${Math.round(maxTps)}</text>
+            <text x="2" y="\${topY + plotH / 2 + 3}" font-size="9" fill="var(--text-muted)">\${Math.round(maxTps / 2)}</text>
+            <text x="12" y="\${botY + 3}" font-size="9" fill="var(--text-muted)">0</text>
+            \${areaPath ? \`<path d="\${areaPath}" fill="url(#cttSpdGrad)" />\` : ''}
+            \${geoPts.length >= 2 ? \`<polyline fill="none" stroke="var(--green)" stroke-width="1.4" stroke-dasharray="4 3" points="\${cacheLine}" />\` : ''}
+            \${geoPts.length >= 2 ? \`<polyline fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="\${tpsLine}" />\` : ''}
+            \${nodesSvg}
+            <line id="cttSpdCross" x1="0" y1="\${topY}" x2="0" y2="\${botY}" stroke="var(--accent)" stroke-width="1" stroke-dasharray="2 2" style="display:none;" />
+            <circle id="cttSpdActCache" cx="0" cy="0" r="3.4" fill="var(--green)" stroke="var(--bg-surface)" stroke-width="1.5" style="display:none;" />
+            <circle id="cttSpdActTps" cx="0" cy="0" r="4.4" fill="var(--accent)" stroke="var(--bg-surface)" stroke-width="1.8" style="display:none;" />
+            <text x="\${padL}" y="89" font-size="9.5" fill="var(--text-muted)">\${tStart}</text>
+            \${tMid ? \`<text x="\${padL + plotW / 2}" y="89" font-size="9.5" fill="var(--text-muted)" text-anchor="middle">\${tMid}</text>\` : ''}
+            <text x="\${padL + plotW}" y="89" font-size="9.5" fill="var(--text-muted)" text-anchor="end">\${tEnd}</text>
+            \${hitStripsSvg}
+          </svg>
+        \` : '<div style="text-align:center;color:var(--text-muted);padding:16px 6px;font-size:12px;">等待本会话产生首条已完成响应后自动绘制各时间段速率曲线。</div>'}
+        <div class="ctt-spd-detail" id="cttSpdDetail"></div>
+        <div class="ctt-pop-foot" style="margin-top:0;">
+          <span><i class="ctt-dot" style="background:var(--accent);margin-right:3px;"></i>速率 tok/s · <i class="ctt-dot" style="background:var(--green);margin:0 3px 0 4px;"></i>缓存%</span>
+          <span>共最近 \${hist.length} 步</span>
+        </div>
+      \`;
+      updateSpeedInspector(ui.selectedSpeedIdx);
+    }
 
     // 3. 双额度胶囊的文字与圆环均显示剩余比例
     const q5Pct = remainingQuotaPercent(p5) ?? 0;
@@ -1439,7 +1623,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
 
     $('#cttPopQuota').innerHTML = \`
       <div class="ctt-pop-head">
-        <span>额度监控（桶：\${esc(q.activeLimitId || 'codex')}）</span>
+        <span>额度监控（\${esc(activeQuotaGroupLabel(q))}）</span>
         <span class="ctt-pop-sub">\${esc(q.planType || 'Codex')}</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:9px;font-size:11.5px;">
@@ -1580,7 +1764,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
 
         <div class="ctt-card">
           <div class="ctt-sec-title">
-            <span>当前额度快照（\${esc(q.activeLimitId || 'codex')}）</span>
+            <span>当前额度快照（\${esc(activeQuotaGroupLabel(q))}）</span>
             <span style="font-size:11.5px;cursor:pointer;" class="ctt-accent" data-jump="quota">预测详情 →</span>
           </div>
           <div style="display:flex;justify-content:space-around;align-items:center;padding:4px 0;">
@@ -1784,46 +1968,320 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     \`;
   }
 
-  function renderQuotaTab() {
+  function updateSpeedInspector(idx) {
+    const geo = ui.lastSpeedGeo || [];
+    const detailEl = $('#cttSpdDetail');
+    if (!detailEl) return;
+    if (!geo.length) {
+      detailEl.innerHTML = '<div style="color:var(--text-muted);text-align:center;">暂无速率明细（移动或点击曲线节点可查看各时间段速率）</div>';
+      return;
+    }
+    const safeIdx = (idx >= 0 && idx < geo.length) ? idx : (geo.length - 1);
+    ui.selectedSpeedIdx = safeIdx;
+    const pt = geo[safeIdx];
+    const h = pt.step;
+
+    const cross = $('#cttSpdCross');
+    const dotT = $('#cttSpdActTps');
+    const dotC = $('#cttSpdActCache');
+    if (cross) {
+      cross.setAttribute('x1', pt.x);
+      cross.setAttribute('x2', pt.x);
+      cross.style.display = '';
+    }
+    if (dotT) {
+      dotT.setAttribute('cx', pt.x);
+      dotT.setAttribute('cy', pt.yTps);
+      dotT.style.display = '';
+    }
+    if (dotC) {
+      dotC.setAttribute('cx', pt.x);
+      dotC.setAttribute('cy', pt.yCache);
+      dotC.style.display = '';
+    }
+
+    const srcTag = h.method === 'logs_sqlite' ? 'SQLite 精测' : '日志估算';
+    const ttftName = h.ttftType === 'first_visible_token' ? '首字耗时' : '首响估算';
+    const isLatest = safeIdx === geo.length - 1;
+    detailEl.innerHTML = \`
+      <div class="ctt-spd-detail-head">
+        <span><strong>\${fmtTimeHms(h.tsMs)}</strong> · 第 \${safeIdx + 1}/\${geo.length} 步\${isLatest ? '（最新）' : ''}</span>
+        <span>\${srcTag}</span>
+      </div>
+      <div class="ctt-pop-grid">
+        <div class="ctt-pop-row"><span class="ctt-legend"><i class="ctt-dot" style="background:var(--accent)"></i>输出速率</span><strong>\${h.tps > 0 ? h.tps.toFixed(1) + ' tok/s' : '--'}</strong></div>
+        <div class="ctt-pop-row"><span class="ctt-legend"><i class="ctt-dot" style="background:var(--green)"></i>缓存命中</span><strong>\${Number.isFinite(h.cacheHitPct) ? h.cacheHitPct.toFixed(1) + '%' : '--'}</strong></div>
+        <div class="ctt-pop-row"><span class="ctt-legend">\${ttftName}</span><strong>\${h.ttftMs > 0 ? (h.ttftMs / 1000).toFixed(2) + ' s' : '--'}</strong></div>
+        <div class="ctt-pop-row"><span class="ctt-legend">输出 / 耗时</span><strong>\${fmtTokens(h.output || 0)} · \${h.durationMs > 0 ? (h.durationMs / 1000).toFixed(1) + 's' : '--'}</strong></div>
+      </div>
+    \`;
+  }
+
+  function updateQuotaInspector(idx) {
+    const timeline = ui.quotaChartTimeline || [];
+    const bar = $('#cttQuotaHoverBar');
+    if (!bar) return;
+    if (!timeline.length) {
+      bar.innerHTML = '<span>悬停曲线可查看各时间点剩余额度</span>';
+      return;
+    }
+    const safeIdx = (idx >= 0 && idx < timeline.length) ? idx : (timeline.length - 1);
+    ui.quotaHoverIdx = safeIdx;
+    const item = timeline[safeIdx];
+    const pLabel = ui.state?.quota?.primary?.labelShort || '5h';
+    const sLabel = ui.state?.quota?.secondary?.labelShort || '7d';
+
+    const cross = $('#cttQuotaCross');
+    const dotP = $('#cttQuotaDotP');
+    const dotS = $('#cttQuotaDotS');
+    if (cross) {
+      cross.setAttribute('x1', item.x);
+      cross.setAttribute('x2', item.x);
+      cross.style.display = '';
+    }
+    if (dotP) {
+      if (item.pY != null) {
+        dotP.setAttribute('cx', item.x);
+        dotP.setAttribute('cy', item.pY);
+        dotP.style.display = '';
+      } else {
+        dotP.style.display = 'none';
+      }
+    }
+    if (dotS) {
+      if (item.sY != null) {
+        dotS.setAttribute('cx', item.x);
+        dotS.setAttribute('cy', item.sY);
+        dotS.style.display = '';
+      } else {
+        dotS.style.display = 'none';
+      }
+    }
+
+    const pText = item.pRem != null ? \`<strong class="ctt-green">\${esc(pLabel)} 剩余 \${item.pRem.toFixed(1)}%</strong> <span style="color:var(--text-muted);">(已用 \${item.pUsed.toFixed(1)}%)</span>\` : \`<span style="color:var(--text-muted);">\${esc(pLabel)} --</span>\`;
+    const sText = item.sRem != null ? \`<strong class="ctt-accent">\${esc(sLabel)} 剩余 \${item.sRem.toFixed(1)}%</strong> <span style="color:var(--text-muted);">(已用 \${item.sUsed.toFixed(1)}%)</span>\` : \`<span style="color:var(--text-muted);">\${esc(sLabel)} --</span>\`;
+    const hint = safeIdx === timeline.length - 1 ? '（最新采样 · 移动鼠标查看历史节点）' : '';
+    bar.innerHTML = \`
+      <span><strong>\${fmtDateTimeShort(item.tsMs)}</strong> <span style="color:var(--text-muted);font-size:11px;">\${hint}</span></span>
+      <span style="display:flex;gap:12px;flex-wrap:wrap;"><span>\${pText}</span><span>\${sText}</span></span>
+    \`;
+  }
+
+  function renderQuotaTab({ fromPoll = false } = {}) {
     const q = ui.state?.quota;
     if (!q) return;
+    if (fromPoll && $('#cttQuotaSvg')?.matches?.(':hover')) return;
 
-    const pSegs = q.curve?.primarySegments || [];
-    const sSegs = q.curve?.secondarySegments || [];
+    const nowMs = Date.now();
+    const mode = ui.quotaChartMode || 'compact';
+    const rangeCutoff = mode === '24h' ? (nowMs - 24 * 3_600_000) : 0;
+    const filterSegs = (segs) => (segs || [])
+      .map((seg) => (rangeCutoff > 0 ? seg.filter((p) => p.tsMs >= rangeCutoff) : seg))
+      .filter((seg) => seg.length > 0);
+
+    const pSegs = filterSegs(q.curve?.primarySegments);
+    const sSegs = filterSegs(q.curve?.secondarySegments);
     const allPts = [];
     for (const seg of pSegs) for (const pt of seg) allPts.push(pt);
     for (const seg of sSegs) for (const pt of seg) allPts.push(pt);
 
-    let pPolylines = '';
-    let sPolylines = '';
-    let minT = 0;
-    let maxT = 0;
+    const plotLeft = 38;
+    const plotRight = 804;
+    const plotW = plotRight - plotLeft; // 766
+    const topY = 18;
+    const botY = 122;
+    const plotH = botY - topY; // 104
+    const mapY = (usedPct) => Number((botY - (1 - Math.max(0, Math.min(100, usedPct)) / 100) * plotH).toFixed(1));
+
+    let pSvg = '';
+    let sSvg = '';
+    let gapsSvg = '';
+    let resetsSvg = '';
+    let ticksSvg = '';
+    let hitRectsSvg = '';
+    const timeline = [];
 
     if (allPts.length >= 2) {
-      minT = Math.min(...allPts.map((p) => p.tsMs));
-      maxT = Math.max(...allPts.map((p) => p.tsMs));
-      const span = Math.max(60_000, maxT - minT);
-      const mapX = (ts) => (36 + ((ts - minT) / span) * 768).toFixed(1);
-      const mapY = (pct) => (112 - (1 - Math.max(0, Math.min(100, pct)) / 100) * 94).toFixed(1);
+      const sortedTs = Array.from(new Set(allPts.map((p) => p.tsMs))).sort((a, b) => a - b);
+      let mapX;
+      const gapMarkers = [];
+      const xTicks = [];
 
-      const renderSegs = (segs, color, width) => segs.map((seg) => {
-        if (seg.length === 1) {
-          return \`<circle cx="\${mapX(seg[0].tsMs)}" cy="\${mapY(seg[0].pct)}" r="2.6" fill="\${color}" />\`;
+      if (mode === 'compact') {
+        // 紧凑视图：将 >90 分钟的夜间/离线空档压缩为清爽窄隔断，保留真实活跃段的完整展开比例
+        const IDLE_COMPRESS_MS = 90 * 60_000;
+        const clusters = [];
+        let cur = { start: sortedTs[0], end: sortedTs[0] };
+        for (let i = 1; i < sortedTs.length; i++) {
+          if (sortedTs[i] - cur.end > IDLE_COMPRESS_MS) {
+            clusters.push(cur);
+            cur = { start: sortedTs[i], end: sortedTs[i] };
+          } else {
+            cur.end = sortedTs[i];
+          }
         }
-        const pts = seg.map((p) => mapX(p.tsMs) + ',' + mapY(p.pct)).join(' ');
-        return \`<polyline fill="none" stroke="\${color}" stroke-width="\${width}" stroke-linecap="round" stroke-linejoin="round" points="\${pts}" />\`;
+        clusters.push(cur);
+
+        const gapCount = Math.max(0, clusters.length - 1);
+        const gapWidth = gapCount > 0 ? Math.min(34, Math.max(20, Math.floor(140 / gapCount))) : 0;
+        const availW = Math.max(120, plotW - gapCount * gapWidth);
+        const MIN_CLUSTER_MS = 18 * 60_000;
+        const weights = clusters.map((c) => Math.max(MIN_CLUSTER_MS, c.end - c.start));
+        const totalWeight = weights.reduce((a, b) => a + b, 0);
+
+        let cursorX = plotLeft;
+        const layout = clusters.map((c, idx) => {
+          const w = (weights[idx] / totalWeight) * availW;
+          const x0 = cursorX;
+          const x1 = x0 + w;
+          cursorX = x1;
+          if (idx < clusters.length - 1) {
+            const gapMs = clusters[idx + 1].start - c.end;
+            gapMarkers.push({ x0: cursorX, x1: cursorX + gapWidth, gapMs });
+            cursorX += gapWidth;
+          }
+          return { ...c, x0, x1 };
+        });
+
+        mapX = (ts) => {
+          for (const c of layout) {
+            if (ts <= c.end) {
+              const span = c.end - c.start;
+              if (span <= 0) return Number(((c.x0 + c.x1) / 2).toFixed(1));
+              const ratio = Math.max(0, Math.min(1, (ts - c.start) / span));
+              return Number((c.x0 + ratio * (c.x1 - c.x0)).toFixed(1));
+            }
+          }
+          const last = layout[layout.length - 1];
+          return Number(last.x1.toFixed(1));
+        };
+
+        for (const c of layout) {
+          const cx = (c.x0 + c.x1) / 2;
+          if (c.x1 - c.x0 >= 66) {
+            xTicks.push({ x: cx, anchor: 'middle', label: fmtDateTimeShort(c.start) });
+          } else if (layout.length <= 5) {
+            xTicks.push({ x: cx, anchor: 'middle', label: fmtTimeHms(c.start).slice(0, 5) });
+          }
+        }
+        if (xTicks.length === 0) {
+          xTicks.push({ x: plotLeft, anchor: 'start', label: fmtDateTimeShort(sortedTs[0]) });
+          xTicks.push({ x: plotRight, anchor: 'end', label: fmtDateTimeShort(sortedTs[sortedTs.length - 1]) });
+        }
+
+        gapsSvg = gapMarkers.map((g) => {
+          const hrs = Math.round((g.gapMs / 3_600_000) * 10) / 10;
+          const lbl = hrs >= 1 ? (hrs + 'h') : (Math.round(g.gapMs / 60_000) + 'm');
+          const mid = ((g.x0 + g.x1) / 2).toFixed(1);
+          return \`
+            <rect x="\${g.x0.toFixed(1)}" y="\${topY}" width="\${(g.x1 - g.x0).toFixed(1)}" height="\${plotH}" fill="var(--bg-subtle)" opacity="0.82" />
+            <line x1="\${mid}" y1="\${topY}" x2="\${mid}" y2="\${botY}" stroke="var(--border-strong)" stroke-dasharray="2 3" />
+            <text x="\${mid}" y="\${botY - 6}" font-size="9" fill="var(--text-muted)" text-anchor="middle">休眠 \${lbl}</text>
+          \`;
+        }).join('');
+      } else {
+        const minT = sortedTs[0];
+        const maxT = sortedTs[sortedTs.length - 1];
+        const span = Math.max(60_000, maxT - minT);
+        mapX = (ts) => Number((plotLeft + ((ts - minT) / span) * plotW).toFixed(1));
+        const tickCount = 4;
+        for (let i = 0; i <= tickCount; i++) {
+          const ratio = i / tickCount;
+          const tVal = minT + span * ratio;
+          xTicks.push({
+            x: plotLeft + plotW * ratio,
+            anchor: i === 0 ? 'start' : (i === tickCount ? 'end' : 'middle'),
+            label: fmtDateTimeShort(tVal)
+          });
+        }
+      }
+
+      ticksSvg = xTicks.map((tk) =>
+        \`<text x="\${tk.x.toFixed(1)}" y="142" font-size="10" fill="var(--text-muted)" text-anchor="\${tk.anchor}">\${esc(tk.label)}</text>\`
+      ).join('');
+
+      // 识别 5h 重置分界线
+      const resetXs = [];
+      for (let i = 1; i < pSegs.length; i++) {
+        const prevLast = pSegs[i - 1][pSegs[i - 1].length - 1];
+        const nextFirst = pSegs[i][0];
+        if (prevLast.resetsAtMs > 0 && nextFirst.resetsAtMs > 0 && Math.abs(prevLast.resetsAtMs - nextFirst.resetsAtMs) > 120_000 && !(prevLast.pct === 0 && nextFirst.pct === 0)) {
+          const rx = mapX(nextFirst.tsMs);
+          if (resetXs.every((x) => Math.abs(x - rx) > 26)) resetXs.push(rx);
+        }
+      }
+      resetsSvg = resetXs.map((rx) => \`
+        <line x1="\${rx}" y1="\${topY}" x2="\${rx}" y2="\${botY}" stroke="var(--amber)" stroke-width="1" stroke-dasharray="3 3" opacity="0.7" />
+        <text x="\${rx}" y="\${topY - 4}" font-size="9" fill="var(--amber)" text-anchor="middle">↺重置</text>
+      \`).join('');
+
+      const renderRichSegs = (segs, strokeColor, gradId, width) => segs.map((seg) => {
+        if (seg.length === 1) {
+          const x = mapX(seg[0].tsMs);
+          const y = mapY(seg[0].pct);
+          return \`<circle cx="\${x}" cy="\${y}" r="3.4" fill="\${strokeColor}" stroke="var(--bg-surface)" stroke-width="1.4" />\`;
+        }
+        const coords = seg.map((p) => ({ x: mapX(p.tsMs), y: mapY(p.pct) }));
+        const linePts = coords.map((c) => c.x + ',' + c.y).join(' ');
+        const areaD = 'M' + coords[0].x + ',' + botY + ' ' + coords.map((c) => 'L' + c.x + ',' + c.y).join(' ') + ' L' + coords[coords.length - 1].x + ',' + botY + ' Z';
+        const firstC = coords[0];
+        const lastC = coords[coords.length - 1];
+        return \`
+          <path d="\${areaD}" fill="url(#\${gradId})" />
+          <polyline fill="none" stroke="\${strokeColor}" stroke-width="\${width}" stroke-linecap="round" stroke-linejoin="round" points="\${linePts}" />
+          <circle cx="\${firstC.x}" cy="\${firstC.y}" r="2.2" fill="\${strokeColor}" />
+          <circle cx="\${lastC.x}" cy="\${lastC.y}" r="2.5" fill="\${strokeColor}" />
+        \`;
       }).join('');
 
-      sPolylines = renderSegs(sSegs, 'var(--accent)', '2.3');
-      pPolylines = renderSegs(pSegs, 'var(--green)', '2.1');
-    }
+      sSvg = renderRichSegs(sSegs, 'var(--accent)', 'cttQuotaGradS', '2.2');
+      pSvg = renderRichSegs(pSegs, 'var(--green)', 'cttQuotaGradP', '2.1');
 
-    const bucketsBar = (q.buckets || []).length > 1
+      // 合并统一时间轴索引用于鼠标悬停查看任意时间点的 5h & 7d 剩余%
+      const byTs = new Map();
+      for (const seg of pSegs) {
+        for (const p of seg) {
+          const e = byTs.get(p.tsMs) || { tsMs: p.tsMs, pUsed: null, sUsed: null };
+          e.pUsed = p.pct;
+          byTs.set(p.tsMs, e);
+        }
+      }
+      for (const seg of sSegs) {
+        for (const p of seg) {
+          const e = byTs.get(p.tsMs) || { tsMs: p.tsMs, pUsed: null, sUsed: null };
+          e.sUsed = p.pct;
+          byTs.set(p.tsMs, e);
+        }
+      }
+      const unified = Array.from(byTs.values()).sort((a, b) => a.tsMs - b.tsMs);
+      for (const u of unified) {
+        timeline.push({
+          tsMs: u.tsMs,
+          x: mapX(u.tsMs),
+          pUsed: u.pUsed,
+          pRem: u.pUsed != null ? Math.max(0, 100 - u.pUsed) : null,
+          pY: u.pUsed != null ? mapY(u.pUsed) : null,
+          sUsed: u.sUsed,
+          sRem: u.sUsed != null ? Math.max(0, 100 - u.sUsed) : null,
+          sY: u.sUsed != null ? mapY(u.sUsed) : null
+        });
+      }
+
+      hitRectsSvg = timeline.map((pt, i) => {
+        const prevX = i === 0 ? plotLeft : (timeline[i - 1].x + pt.x) / 2;
+        const nextX = i === timeline.length - 1 ? plotRight : (pt.x + timeline[i + 1].x) / 2;
+        const w = Math.max(4, nextX - prevX);
+        return \`<rect x="\${prevX.toFixed(1)}" y="\${topY}" width="\${w.toFixed(1)}" height="\${plotH}" fill="transparent" style="cursor:crosshair;" data-quota-idx="\${i}" />\`;
+      }).join('');
+    }
+    ui.quotaChartTimeline = timeline;
+
+    const quotaGroupSelector = (q.buckets || []).length > 1
       ? \`
-        <div class="ctt-seg" data-seg="limitId">
+        <div class="ctt-seg" data-seg="limitId" role="group" aria-label="额度组">
           \${q.buckets.map((b) => \`
-            <button class="\${q.activeLimitId === b.limitId ? 'active' : ''}" data-val="\${esc(b.limitId)}">
-              桶：\${esc(b.limitName || b.limitId)}
+            <button class="\${q.activeLimitId === b.limitId ? 'active' : ''}" data-val="\${esc(b.limitId)}" aria-pressed="\${q.activeLimitId === b.limitId}">
+              \${esc(quotaGroupLabel(b.limitId, b.limitName))}
             </button>
           \`).join('')}
         </div>
@@ -1841,7 +2299,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       <div class="ctt-row">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <strong style="font-size:13.5px;">额度监测与总额度预测</strong>
-          \${bucketsBar}
+          \${quotaGroupSelector}
           <span style="font-size:11.5px;color:var(--text-muted);">最后有效采样：\${q.observedAtMs ? fmtDateTimeShort(q.observedAtMs) : '暂无'}</span>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -1856,33 +2314,57 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       </div>
 
       <div class="ctt-card">
-        <div class="ctt-sec-title">
-          <span>本地额度剩余曲线（近 48 小时 · 跨重置点与空档自动断线并保留峰值）</span>
-          <span class="ctt-sec-hint">
-            <i class="ctt-dot" style="background:var(--green);margin-right:3px;"></i>\${esc(pLabel)} 剩余%
-            <i class="ctt-dot" style="background:var(--accent);margin:0 3px 0 8px;"></i>\${esc(sLabel)} 剩余%
-          </span>
+        <div class="ctt-sec-title" style="flex-wrap:wrap;gap:8px;">
+          <span>本地额度剩余趋势（跨重置点与休眠自动断线）</span>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span class="ctt-sec-hint">
+              <i class="ctt-dot" style="background:var(--green);margin-right:3px;"></i>\${esc(pLabel)} 剩余%
+              <i class="ctt-dot" style="background:var(--accent);margin:0 3px 0 8px;"></i>\${esc(sLabel)} 剩余%
+            </span>
+            <div class="ctt-seg" data-seg="quotaChartMode">
+              <button class="\${mode === 'compact' ? 'active' : ''}" data-val="compact" title="自动压缩夜间/离线空档">紧凑去空白</button>
+              <button class="\${mode === '24h' ? 'active' : ''}" data-val="24h">近 24h</button>
+              <button class="\${mode === '48h' ? 'active' : ''}" data-val="48h">近 48h</button>
+            </div>
+          </div>
         </div>
+        <div class="ctt-quota-hover-bar" id="cttQuotaHoverBar"></div>
         \${allPts.length >= 2 ? \`
-          <svg width="100%" height="136" viewBox="0 0 820 136" style="display:block;">
-            <line x1="36" y1="18" x2="804" y2="18" stroke="var(--border)" stroke-dasharray="3 3" />
-            <line x1="36" y1="65" x2="804" y2="65" stroke="var(--border)" stroke-dasharray="3 3" />
-            <line x1="36" y1="112" x2="804" y2="112" stroke="var(--border)" />
-            <text x="6" y="22" font-size="10" fill="var(--text-muted)">100%</text>
-            <text x="12" y="69" font-size="10" fill="var(--text-muted)">50%</text>
-            <text x="18" y="116" font-size="10" fill="var(--text-muted)">0%</text>
-            \${sPolylines}
-            \${pPolylines}
-            <text x="36" y="130" font-size="10" fill="var(--text-muted)">\${fmtDateTimeShort(minT)}</text>
-            <text x="716" y="130" font-size="10" fill="var(--text-muted)">\${fmtDateTimeShort(maxT)}</text>
+          <svg id="cttQuotaSvg" width="100%" height="150" viewBox="0 0 820 150" style="display:block;">
+            <defs>
+              <linearGradient id="cttQuotaGradP" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--green)" stop-opacity="0.22" />
+                <stop offset="100%" stop-color="var(--green)" stop-opacity="0.02" />
+              </linearGradient>
+              <linearGradient id="cttQuotaGradS" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.18" />
+                <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.01" />
+              </linearGradient>
+            </defs>
+            <line x1="\${plotLeft}" y1="\${topY}" x2="\${plotRight}" y2="\${topY}" stroke="var(--border)" stroke-dasharray="3 3" />
+            <line x1="\${plotLeft}" y1="\${topY + plotH / 2}" x2="\${plotRight}" y2="\${topY + plotH / 2}" stroke="var(--border)" stroke-dasharray="3 3" />
+            <line x1="\${plotLeft}" y1="\${botY}" x2="\${plotRight}" y2="\${botY}" stroke="var(--border)" />
+            <text x="6" y="\${topY + 4}" font-size="10" fill="var(--text-muted)">100%</text>
+            <text x="12" y="\${topY + plotH / 2 + 4}" font-size="10" fill="var(--text-muted)">50%</text>
+            <text x="18" y="\${botY + 4}" font-size="10" fill="var(--text-muted)">0%</text>
+            \${gapsSvg}
+            \${resetsSvg}
+            \${sSvg}
+            \${pSvg}
+            <line id="cttQuotaCross" x1="0" y1="\${topY}" x2="0" y2="\${botY}" stroke="var(--text-muted)" stroke-width="1" stroke-dasharray="2 2" style="display:none;" />
+            <circle id="cttQuotaDotS" cx="0" cy="0" r="4" fill="var(--accent)" stroke="var(--bg-surface)" stroke-width="1.6" style="display:none;" />
+            <circle id="cttQuotaDotP" cx="0" cy="0" r="4.2" fill="var(--green)" stroke="var(--bg-surface)" stroke-width="1.6" style="display:none;" />
+            \${ticksSvg}
+            \${hitRectsSvg}
           </svg>
-        \` : '<div style="text-align:center;color:var(--text-muted);padding:22px;font-size:12px;">有效采样点不足 2 个，使用 Codex 或点击右上角主动查询后自动绘制分段曲线。</div>'}
+        \` : '<div style="text-align:center;color:var(--text-muted);padding:22px;font-size:12px;">当前时间范围有效采样点不足 2 个，使用 Codex 或点击右上角主动查询后自动绘制趋势图。</div>'}
       </div>
 
       <div class="ctt-card-soft" style="font-size:11.5px;color:var(--text-secondary);">
         <strong>口径说明：</strong>预测容量仅根据<strong>本机近期日志在同重置窗口内观测到的模型调用步数</strong>与当前 API 参考价目表折算；若同一账号同时在其他设备或网页/云端消耗额度，官方百分比会包含外部消耗，本机仅对可对齐区间进行反推。
       </div>
     \`;
+    updateQuotaInspector(timeline.length - 1);
   }
 
   function renderPricingTab() {
@@ -2062,7 +2544,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     if (ui.tab === 'overview') {
       renderOverviewTab();
     } else if (ui.tab === 'quota') {
-      renderQuotaTab();
+      renderQuotaTab({ fromPoll });
     } else if (ui.tab === 'pricing') {
       if (fromPoll && hasFocusInside('#ctt-panel-pricing')) return;
       renderPricingTab();
@@ -2213,7 +2695,19 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     ).filter((el) => el.offsetParent !== null);
   }
 
+  // ===== 底栏弹卡点击固定与外部点击收起 =====
+  function setPinnedPopover(which) {
+    const next = (which === 'ctx' || which === 'speed') ? which : null;
+    if (ui.pinnedPopover === next) return;
+    ui.pinnedPopover = next;
+    ui.lastSpeedSig = '';
+    $('#cttPillCtx')?.classList.toggle('is-pinned', next === 'ctx');
+    $('#cttPillSpeed')?.classList.toggle('is-pinned', next === 'speed');
+    renderHud();
+  }
+
   function openPanel(tab = 'overview') {
+    setPinnedPopover(null);
     if (!STANDALONE && !ui.open) {
       ui.lastHostFocusedEl = document.activeElement;
     }
@@ -2250,6 +2744,42 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
   $('#cttRailBtn')?.addEventListener('click', () => ui.open ? closePanel() : openPanel(ui.tab));
   $('#cttHudOpenBtn')?.addEventListener('click', () => openPanel('overview'));
   $('#cttPillQuota')?.addEventListener('click', () => openPanel('quota'));
+  $('#cttPillCtx')?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-unpin-pop]')) {
+      e.stopPropagation();
+      setPinnedPopover(null);
+      return;
+    }
+    if (e.target.closest('[data-pin-pop]')) {
+      e.stopPropagation();
+      setPinnedPopover('ctx');
+      return;
+    }
+    // 点击已打开的弹卡正文区域时保持停留，仅点胶囊本身时切换固定/取消
+    if (e.target.closest('#cttPopCtx')) return;
+    setPinnedPopover(ui.pinnedPopover === 'ctx' ? null : 'ctx');
+  });
+  $('#cttPillSpeed')?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-unpin-pop]')) {
+      e.stopPropagation();
+      setPinnedPopover(null);
+      return;
+    }
+    if (e.target.closest('[data-pin-pop]')) {
+      e.stopPropagation();
+      setPinnedPopover('speed');
+      return;
+    }
+    const spdHit = e.target.closest('[data-spd-idx]');
+    if (spdHit) {
+      e.stopPropagation();
+      updateSpeedInspector(Number(spdHit.dataset.spdIdx));
+      if (ui.pinnedPopover !== 'speed') setPinnedPopover('speed');
+      return;
+    }
+    if (e.target.closest('#cttPopSpeed')) return;
+    setPinnedPopover(ui.pinnedPopover === 'speed' ? null : 'speed');
+  });
   $('#cttCloseBtn')?.addEventListener('click', closePanel);
   $('#cttRefreshBtn')?.addEventListener('click', () => refreshFullState({ force: true, fromPoll: false }));
   $('#cttBackdrop')?.addEventListener('click', (e) => { if (!STANDALONE && e.target === e.currentTarget) closePanel(); });
@@ -2297,6 +2827,9 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       } else if (seg === 'limitId') {
         ui.selectedLimitId = val;
         refreshFullState({ force: false, fromPoll: false });
+      } else if (seg === 'quotaChartMode') {
+        ui.quotaChartMode = val;
+        renderQuotaTab({ fromPoll: false });
       } else if (seg === 'currency' || seg === 'tokenUnit' || seg === 'themeOverride') {
         try {
           await apiCall('POST', '/api/settings', { [seg]: val });
@@ -2384,11 +2917,46 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     }
   });
 
+  // 速率曲线与额度曲线的实时悬停/点击交互（零重绘闪烁）
+  scope.addEventListener('mousemove', (e) => {
+    const spdHit = e.target.closest?.('[data-spd-idx]');
+    if (spdHit) {
+      const idx = Number(spdHit.dataset.spdIdx);
+      if (Number.isInteger(idx) && idx !== ui.selectedSpeedIdx) {
+        updateSpeedInspector(idx);
+      }
+      return;
+    }
+    const qHit = e.target.closest?.('[data-quota-idx]');
+    if (qHit) {
+      const idx = Number(qHit.dataset.quotaIdx);
+      if (Number.isInteger(idx) && idx !== ui.quotaHoverIdx) {
+        updateQuotaInspector(idx);
+      }
+    }
+  });
+
+  const onOutsidePointerDown = (e) => {
+    if (!ui.pinnedPopover) return;
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+    const pillEl = ui.pinnedPopover === 'ctx' ? $('#cttPillCtx') : $('#cttPillSpeed');
+    if (pillEl && path.includes(pillEl)) return;
+    setPinnedPopover(null);
+  };
+  if (!STANDALONE) {
+    document.addEventListener('pointerdown', onOutsidePointerDown, true);
+  }
+
   // 全局快捷键 Alt+Shift+T、Esc 与打开态弹层 Tab 焦点环限制
   const onKeydown = (e) => {
     if (e.altKey && e.shiftKey && e.code === 'KeyT') {
       e.preventDefault();
       ui.open ? closePanel() : openPanel(ui.tab);
+      return;
+    }
+    if (!ui.open && ui.pinnedPopover && e.key === 'Escape') {
+      e.preventDefault();
+      setPinnedPopover(null);
       return;
     }
     if (!ui.open || STANDALONE) return;
@@ -2502,6 +3070,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     window.removeEventListener('hashchange', scheduleLayout);
     window.removeEventListener('popstate', scheduleLayout);
     window.removeEventListener('keydown', onKeydown, true);
+    document.removeEventListener('pointerdown', onOutsidePointerDown, true);
     document.removeEventListener('codex-tokentools-teardown', onExternalTeardown);
     try { mutObs?.disconnect(); } catch {}
     try { es?.close(); } catch {}

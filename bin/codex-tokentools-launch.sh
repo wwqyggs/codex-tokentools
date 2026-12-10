@@ -82,10 +82,10 @@ else
   set -- "$TARGET_FALLBACK" "$@"
 fi
 
-# 若 Node 与 desktop-entry.mjs 就绪，交由其精确跨过 env 前缀并识别已有的 --remote-debugging-port
+# 若 Node 与 desktop-entry.mjs 就绪，交由其跨过 env 前缀、对齐已有 CDP 端口，并在旧 Codex 正在退出收尾时等待其释放 SingletonLock
 EFFECTIVE_CDP_PORT="$CDP_PORT"
 if [ -n "$NODE_BIN" ] && [ -f "$INSTALL_DIR/lib/desktop-entry.mjs" ]; then
-  BUILT_LINES="$("$NODE_BIN" "$INSTALL_DIR/lib/desktop-entry.mjs" build-launch-argv "$CDP_PORT" "$0" -- "$@")"
+  BUILT_LINES="$("$NODE_BIN" "$INSTALL_DIR/lib/desktop-entry.mjs" prepare-launch "$CDP_PORT" "$0" -- "$@")"
   EFFECTIVE_CDP_PORT="$(printf '%s\n' "$BUILT_LINES" | sed -n '1p')"
   ARGV_BODY="$(printf '%s\n' "$BUILT_LINES" | sed '1d')"
   # 将按行输出的 argv 安全还原回位置参数（支持含空格参数）
@@ -111,12 +111,44 @@ if [ "$FIRST_REAL" = "$SELF_REAL" ]; then
   exit 1
 fi
 
-# 后台启动守护进程（连接到最终实际生效的 EFFECTIVE_CDP_PORT）
+# 脱离桌面应用 scope 独立启动守护进程（避免守护进程作为 ChatGPT 子进程滞留在 gnome-launched-chatgpt.desktop-*.scope 内）
+start_detached_daemon() {
+  if command -v systemd-run >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}${XDG_RUNTIME_DIR:-}" ]; then
+    CODEX_HOME_ENV="${CODEX_HOME:-$HOME/.codex}"
+    if systemd-run --user --quiet --no-block --collect \
+      --setenv="HOME=$HOME" \
+      --setenv="PATH=$PATH" \
+      --setenv="XDG_DATA_HOME=$XDG_DATA_HOME" \
+      --setenv="XDG_CONFIG_HOME=$XDG_CONFIG_HOME" \
+      --setenv="CODEX_HOME=$CODEX_HOME_ENV" \
+      --setenv="CODEX_TOKENTOOLS_CDP_PORT=$EFFECTIVE_CDP_PORT" \
+      --setenv="CODEX_TOKENTOOLS_HTTP_PORT=$HTTP_PORT" \
+      --setenv="CODEX_TOKENTOOLS_DIR=$CONFIG_DIR" \
+      --setenv="no_proxy=$no_proxy" \
+      --setenv="NO_PROXY=$NO_PROXY" \
+      -- "$NODE_BIN" "$INSTALL_DIR/bin/codex-tokentoolsd.mjs" --watch-codex --quiet >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
+  if command -v setsid >/dev/null 2>&1; then
+    (
+      CODEX_TOKENTOOLS_CDP_PORT="$EFFECTIVE_CDP_PORT" \
+      CODEX_TOKENTOOLS_HTTP_PORT="$HTTP_PORT" \
+      CODEX_TOKENTOOLS_DIR="$CONFIG_DIR" \
+        setsid "$NODE_BIN" "$INSTALL_DIR/bin/codex-tokentoolsd.mjs" --watch-codex --quiet </dev/null >/dev/null 2>&1 &
+    )
+    return 0
+  fi
+  (
+    CODEX_TOKENTOOLS_CDP_PORT="$EFFECTIVE_CDP_PORT" \
+    CODEX_TOKENTOOLS_HTTP_PORT="$HTTP_PORT" \
+    CODEX_TOKENTOOLS_DIR="$CONFIG_DIR" \
+      nohup "$NODE_BIN" "$INSTALL_DIR/bin/codex-tokentoolsd.mjs" --watch-codex --quiet </dev/null >/dev/null 2>&1 &
+  )
+}
+
 if [ -n "$NODE_BIN" ] && [ -f "$INSTALL_DIR/bin/codex-tokentoolsd.mjs" ]; then
-  CODEX_TOKENTOOLS_CDP_PORT="$EFFECTIVE_CDP_PORT" \
-  CODEX_TOKENTOOLS_HTTP_PORT="$HTTP_PORT" \
-  CODEX_TOKENTOOLS_DIR="$CONFIG_DIR" \
-    nohup "$NODE_BIN" "$INSTALL_DIR/bin/codex-tokentoolsd.mjs" --watch-codex --quiet >/dev/null 2>&1 &
+  start_detached_daemon
 fi
 
 exec "$@"
