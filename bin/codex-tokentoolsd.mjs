@@ -6,7 +6,8 @@
  * - 退出时异步等待 CDP 清理函数移除页面 HUD 与定时器，并写入带进程身份标记的 PID 文件
  */
 import crypto from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFile } from 'node:fs/promises';
 import http from 'node:http';
 import {
   APP_VERSION,
@@ -22,6 +23,7 @@ import { createSpeedTracker } from '../lib/speed-tracker.mjs';
 import { createQuotaTracker } from '../lib/quota-tracker.mjs';
 import { createHttpServer } from '../lib/http-server.mjs';
 import { createCdpManager } from '../lib/cdp-client.mjs';
+import { installCrashMonitor } from '../lib/crash-log.mjs';
 import { buildInjectedClientScript } from '../ui/injected-hud.mjs';
 
 const nodeCheck = checkNodeVersion();
@@ -41,20 +43,24 @@ trimFileLinesIfOversized(paths.logFile, { maxBytes: 512 * 1024, keepLines: 1000 
 trimFileLinesIfOversized(paths.quotaHistoryFile, { maxBytes: 512 * 1024, keepLines: 1500 });
 
 let logCounter = 0;
+let logWrites = Promise.resolve();
 function log(level, msg) {
   const line = `[${new Date().toISOString()}] [${level.toUpperCase()}] ${msg}`;
   if (!quiet) {
     if (level === 'error' || level === 'warn') console.error(line);
     else console.log(line);
   }
-  try {
-    appendFileSync(paths.logFile, line + '\n', { encoding: 'utf8', mode: 0o600 });
+  logWrites = logWrites.then(async () => {
+    await appendFile(paths.logFile, line + '\n', { encoding: 'utf8', mode: 0o600 });
     logCounter += 1;
     if (logCounter % 200 === 0) {
       trimFileLinesIfOversized(paths.logFile, { maxBytes: 512 * 1024, keepLines: 1000 });
     }
-  } catch {}
+  }).catch(() => {});
 }
+
+// 致命异常同步留痕；退出行为保持 Node 默认（非零退出），可恢复错误在各调用点单独捕获
+installCrashMonitor(paths.logFile);
 
 function checkExistingDaemon(host, port) {
   return new Promise((resolve) => {
@@ -103,6 +109,7 @@ async function main() {
     sessionIndex,
     speedTracker,
     quotaTracker,
+    log,
     getCdpStatus: () => (cdpManager ? cdpManager.getStatus() : { connected: false, targets: 0 })
   });
 
@@ -140,7 +147,7 @@ async function main() {
 
   // 延后一个事件循环再做首次全量历史扫描，避免同步读取大文件阻塞首轮 CDP 挂载与健康检查响应
   const initScanTimer = setTimeout(() => {
-    sessionIndex.scan({ force: true }).catch(() => {});
+    sessionIndex.scan({ force: true }).catch((err) => log('warn', `Initial rollout scan: ${err?.message || err}`));
   }, 60);
   initScanTimer.unref?.();
 
@@ -148,6 +155,7 @@ async function main() {
   const shutdown = async (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    clearTimeout(initScanTimer);
     log('info', `Shutting down (${signal})`);
     try { await cdpManager.stop(); } catch {}
     try { await httpServer.close(); } catch {}
@@ -161,11 +169,15 @@ async function main() {
         if (ownerPid === process.pid) unlinkSync(paths.pidFile);
       }
     } catch {}
+    await logWrites;
     process.exit(0);
   };
 
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  const onSignal = (signal) => {
+    shutdown(signal).catch((err) => log('error', `Shutdown failed: ${err?.stack || err}`));
+  };
+  process.on('SIGINT', () => onSignal('SIGINT'));
+  process.on('SIGTERM', () => onSignal('SIGTERM'));
 
   // 桌面托管模式：若独立网页正被用户打开浏览，则保持在线不退出
   if (watchCodex) {
@@ -186,7 +198,8 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
   log('error', `Fatal startup error: ${err?.stack || err}`);
+  await logWrites;
   process.exit(1);
 });

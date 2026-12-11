@@ -5,712 +5,7 @@
  * 2) 独立网页同源模式（apiBase: ""）：支持 localhost 或 127.0.0.1 无缝打开，并展示生命周期与离线状态
  */
 
-const SHARED_CSS = `
-:host, .ctt-scope {
-  --bg-app: #ffffff;
-  --bg-sidebar: #f7f7f8;
-  --bg-surface: #ffffff;
-  --bg-subtle: #f3f4f6;
-  --bg-hover: #eceef2;
-  --bg-overlay: rgba(15, 23, 42, 0.28);
-  --border: #e5e7eb;
-  --border-strong: #d1d5db;
-  --text: #111827;
-  --text-secondary: #4b5563;
-  --text-muted: #6b7280;
-  --accent: #2563eb;
-  --accent-soft: rgba(37, 99, 235, 0.10);
-  --green: #10b981;
-  --green-soft: rgba(16, 185, 129, 0.12);
-  --amber: #f59e0b;
-  --amber-soft: rgba(245, 158, 11, 0.14);
-  --red: #ef4444;
-  --red-soft: rgba(239, 68, 68, 0.12);
-  --violet: #7c3aed;
-  --violet-soft: rgba(124, 58, 237, 0.12);
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --shadow-md: 0 12px 30px -6px rgba(15, 23, 42, 0.16), 0 4px 10px -4px rgba(15, 23, 42, 0.06);
-  --shadow-lg: 0 24px 60px -12px rgba(15, 23, 42, 0.26), 0 8px 20px -6px rgba(15, 23, 42, 0.10);
-  --code-bg: #f6f8fa;
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
-  font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--text);
-  box-sizing: border-box;
-}
-
-.ctt-scope[data-theme="dark"] {
-  --bg-app: #141518;
-  --bg-sidebar: #101114;
-  --bg-surface: #1b1d22;
-  --bg-subtle: #23262d;
-  --bg-hover: #2a2e37;
-  --bg-overlay: rgba(0, 0, 0, 0.56);
-  --border: #2b2f38;
-  --border-strong: #3b414e;
-  --text: #f3f4f6;
-  --text-secondary: #cbd5e1;
-  --text-muted: #94a3b8;
-  --accent: #60a5fa;
-  --accent-soft: rgba(96, 165, 250, 0.14);
-  --green: #34d399;
-  --green-soft: rgba(52, 211, 153, 0.14);
-  --amber: #fbbf24;
-  --amber-soft: rgba(251, 191, 36, 0.15);
-  --red: #f87171;
-  --red-soft: rgba(248, 113, 113, 0.15);
-  --violet: #a78bfa;
-  --violet-soft: rgba(167, 139, 250, 0.15);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --shadow-md: 0 14px 34px -6px rgba(0, 0, 0, 0.58);
-  --shadow-lg: 0 28px 70px -12px rgba(0, 0, 0, 0.74);
-  --code-bg: #111317;
-}
-
-.ctt-scope *, .ctt-scope *::before, .ctt-scope *::after { box-sizing: border-box; }
-.ctt-hidden { display: none !important; }
-
-/* ====== 1. 最左侧竖向图标栏常驻入口 ====== */
-.ctt-rail-btn {
-  position: fixed;
-  left: 7px;
-  bottom: 112px;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--bg-surface);
-  color: var(--text);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  pointer-events: auto;
-  z-index: 41;
-  box-shadow: var(--shadow-sm);
-  transition: border-color 0.15s, background 0.15s, transform 0.12s;
-  padding: 0;
-}
-.ctt-rail-btn:hover, .ctt-rail-btn:focus-visible {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  transform: translateY(-1px);
-  outline: none;
-}
-.ctt-rail-logo {
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: -0.04em;
-  background: linear-gradient(135deg, #2563eb, #10b981);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-.ctt-rail-dot {
-  position: absolute;
-  right: 3px;
-  top: 3px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--green);
-}
-.ctt-rail-dot.offline {
-  background: var(--red);
-}
-.ctt-rail-tip {
-  position: absolute;
-  left: calc(100% + 10px);
-  top: 50%;
-  transform: translateY(-50%) translateX(-4px);
-  white-space: nowrap;
-  padding: 6px 10px;
-  border-radius: 9px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-md);
-  color: var(--text);
-  font-size: 11.5px;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition: opacity 0.14s, transform 0.14s, visibility 0.14s;
-}
-.ctt-rail-btn:hover .ctt-rail-tip, .ctt-rail-btn:focus-visible .ctt-rail-tip {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(-50%) translateX(0);
-}
-
-/* ====== 2. 对话框正下方自适应贴合 HUD 状态条 ====== */
-.ctt-hud-dock {
-  position: fixed;
-  box-sizing: border-box;
-  z-index: 1;
-  pointer-events: auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 5px;
-  padding: 3px 7px;
-  min-height: 29px;
-  border-radius: 10px;
-  background: var(--bg-sidebar);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-sm);
-  font-size: 11.5px;
-  user-select: none;
-}
-.ctt-hud-dock.narrow .ctt-hide-narrow { display: none !important; }
-.ctt-hud-dock.stacked { flex-wrap: wrap; }
-.ctt-hud-dock.stacked .ctt-hud-left,
-.ctt-hud-dock.stacked .ctt-hud-right { flex-wrap: wrap; }
-.ctt-hud-left, .ctt-hud-right {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-}
-.ctt-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  height: 23px;
-  border-radius: 7px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  color: var(--text-secondary);
-  cursor: pointer;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  transition: background 0.14s, border-color 0.14s, color 0.14s;
-}
-.ctt-pill:hover, .ctt-pill.is-pinned {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-.ctt-pill.is-pinned {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-.ctt-pill strong { color: var(--text); font-weight: 600; }
-.ctt-pill.is-streaming {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-.ctt-pill.is-waiting-tool {
-  border-color: var(--amber);
-}
-.ctt-badge-green {
-  padding: 0 5px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
-  background: var(--green-soft);
-  color: var(--green);
-}
-.ctt-badge-offline {
-  padding: 0 6px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
-  background: var(--red-soft);
-  color: var(--red);
-}
-.ctt-divider { width: 1px; height: 12px; background: var(--border); }
-.ctt-pill-trigger { font-weight: 600; color: var(--text); }
-.ctt-pill-trigger:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-
-/* Hover & Click-Pinned Popovers（带底部透明悬停桥接，鼠标移入不消失且可交互） */
-.ctt-popover {
-  position: absolute;
-  bottom: calc(100% + 9px);
-  left: 0;
-  width: min(338px, calc(100vw - 24px));
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  padding: 12px 13px;
-  box-shadow: var(--shadow-md);
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(5px);
-  transition: opacity 0.14s, transform 0.14s, visibility 0.14s;
-  pointer-events: none;
-  z-index: 1;
-  color: var(--text);
-  white-space: normal;
-  cursor: default;
-}
-.ctt-popover::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -14px;
-  height: 14px;
-}
-.ctt-popover.ctt-pop-wide { width: min(376px, calc(100vw - 24px)); }
-.ctt-popover.align-right { left: auto; right: 0; }
-.ctt-pill:hover .ctt-popover,
-.ctt-pill.is-pinned .ctt-popover {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0);
-  pointer-events: auto;
-}
-.ctt-pop-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 7px;
-  font-size: 12px;
-  font-weight: 600;
-  gap: 8px;
-}
-.ctt-pop-head-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-.ctt-pop-sub {
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 500;
-  font-family: var(--font-mono);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.ctt-pop-pin-btn {
-  padding: 1px 6px;
-  border-radius: 5px;
-  border: 1px solid var(--border);
-  background: var(--bg-subtle);
-  color: var(--text-muted);
-  font-size: 10.5px;
-  font-weight: 500;
-  cursor: pointer;
-  line-height: 1.45;
-  white-space: nowrap;
-}
-.ctt-pop-pin-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-.ctt-pop-pin-btn.active {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-.ctt-spd-detail {
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 7px 9px;
-  margin-bottom: 8px;
-  font-size: 11px;
-}
-.ctt-spd-detail-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 5px;
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-}
-.ctt-quota-hover-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  margin-bottom: 8px;
-  font-variant-numeric: tabular-nums;
-}
-.ctt-bar-stack {
-  height: 7px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  overflow: hidden;
-  display: flex;
-  margin-bottom: 8px;
-}
-.ctt-pop-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 5px 12px;
-  font-size: 11.5px;
-}
-.ctt-pop-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.ctt-legend { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); }
-.ctt-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
-.ctt-pop-foot {
-  margin-top: 8px;
-  padding-top: 7px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
-  color: var(--text-muted);
-  gap: 8px;
-}
-
-/* ====== 3. 内置 4 页签弹层面板 ====== */
-.ctt-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--bg-overlay);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  z-index: 2147483100;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition: opacity 0.16s ease;
-}
-.ctt-backdrop.open {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-}
-.ctt-backdrop.standalone {
-  position: relative;
-  min-height: 100vh;
-  background: var(--bg-sidebar);
-  backdrop-filter: none;
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  padding: 20px 14px;
-  align-items: flex-start;
-}
-
-.ctt-modal {
-  width: min(950px, 100%);
-  height: min(680px, calc(100vh - 32px));
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 17px;
-  box-shadow: var(--shadow-lg);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  pointer-events: auto;
-}
-.ctt-backdrop.standalone .ctt-modal {
-  height: auto;
-  min-height: calc(100vh - 40px);
-  box-shadow: var(--shadow-md);
-}
-
-.ctt-modal-header {
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-.ctt-brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ctt-logo {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #2563eb, #10b981);
-  color: #fff;
-  display: grid;
-  place-items: center;
-  font-weight: 800;
-  font-size: 12px;
-}
-.ctt-brand-name { font-weight: 700; font-size: 14.5px; letter-spacing: -0.01em; }
-.ctt-brand-ver {
-  font-size: 11px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  color: var(--text-muted);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono);
-}
-
-.ctt-tabs {
-  display: inline-flex;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 3px;
-  gap: 2px;
-}
-.ctt-tab {
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  padding: 5px 14px;
-  border-radius: 7px;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.ctt-tab:hover { color: var(--text); }
-.ctt-tab:focus-visible, .ctt-btn:focus-visible, .ctt-icon-btn:focus-visible, .ctt-seg button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.ctt-tab.active {
-  background: var(--bg-surface);
-  color: var(--text);
-  box-shadow: var(--shadow-sm);
-}
-
-.ctt-header-actions { display: flex; align-items: center; gap: 6px; }
-.ctt-icon-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text-secondary);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  font-size: 14px;
-}
-.ctt-icon-btn:hover { background: var(--bg-hover); color: var(--text); }
-
-.ctt-modal-body { flex: 1; overflow-y: auto; padding: 15px 18px 22px; }
-.ctt-panel { display: none; flex-direction: column; gap: 13px; }
-.ctt-panel.active { display: flex; }
-
-.ctt-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-.ctt-seg {
-  display: inline-flex;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 2px;
-  gap: 2px;
-  flex-wrap: wrap;
-}
-.ctt-seg button {
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  padding: 4px 9px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.ctt-seg button.active {
-  background: var(--bg-surface);
-  color: var(--text);
-  font-weight: 600;
-  box-shadow: var(--shadow-sm);
-}
-.ctt-btn {
-  border: 1px solid var(--border);
-  background: var(--bg-surface);
-  color: var(--text);
-  padding: 5px 11px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.ctt-btn:hover { background: var(--bg-hover); border-color: var(--border-strong); }
-.ctt-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.ctt-btn.primary:hover { filter: brightness(1.06); }
-
-.ctt-notice {
-  font-size: 11.5px;
-  padding: 5px 10px;
-  border-radius: 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.ctt-notice.ok { background: var(--green-soft); color: var(--green); }
-.ctt-notice.err { background: var(--red-soft); color: var(--red); }
-.ctt-notice.warn { background: var(--amber-soft); color: var(--amber); }
-.ctt-notice.info { background: var(--accent-soft); color: var(--accent); }
-
-.ctt-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
-.ctt-card { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 13px; padding: 13px 15px; }
-.ctt-card-soft { background: var(--bg-sidebar); border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px; }
-.ctt-kpi-label { font-size: 11.5px; color: var(--text-muted); margin-bottom: 5px; display: flex; justify-content: space-between; gap: 4px; }
-.ctt-kpi-val { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.2; }
-.ctt-kpi-sub { margin-top: 5px; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.ctt-green { color: var(--green); }
-.ctt-accent { color: var(--accent); }
-.ctt-amber { color: var(--amber); }
-.ctt-red { color: var(--red); }
-.ctt-violet { color: var(--violet); }
-
-.ctt-bento { display: grid; grid-template-columns: 1.55fr 1fr; gap: 12px; }
-.ctt-sec-title { font-size: 12.5px; font-weight: 600; margin: 0 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.ctt-sec-hint { font-size: 11px; font-weight: 400; color: var(--text-muted); }
-
-/* 三段堆叠柱状图：模型输出 (紫) + 新增输入 (蓝) + 缓存命中 (绿) */
-.ctt-bars { height: 136px; display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; align-items: end; padding-top: 8px; }
-.ctt-bar-col { display: flex; flex-direction: column; align-items: center; gap: 5px; height: 100%; justify-content: flex-end; }
-.ctt-bar-track {
-  width: 100%;
-  max-width: 34px;
-  height: 102px;
-  background: var(--bg-subtle);
-  border-radius: 7px;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  overflow: hidden;
-}
-.ctt-bar-out { background: linear-gradient(180deg, #a78bfa, #7c3aed); width: 100%; }
-.ctt-bar-fresh { background: linear-gradient(180deg, #60a5fa, #2563eb); width: 100%; }
-.ctt-bar-cached { background: linear-gradient(180deg, #34d399, #10b981); width: 100%; }
-.ctt-bar-day { font-size: 11px; color: var(--text-muted); }
-
-.ctt-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
-.ctt-table th { text-align: left; font-weight: 600; color: var(--text-muted); font-size: 11.5px; padding: 7px 9px; border-bottom: 1px solid var(--border); }
-.ctt-table td { padding: 8px 9px; border-bottom: 1px solid var(--border); color: var(--text-secondary); }
-.ctt-table tr:last-child td { border-bottom: none; }
-.ctt-table th.num, .ctt-table td.num { text-align: right; }
-.ctt-model-code { font-family: var(--font-mono); font-weight: 600; color: var(--text); font-size: 11.5px; }
-.ctt-tag {
-  display: inline-block;
-  margin-left: 6px;
-  font-size: 10px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-weight: 600;
-}
-.ctt-tag.custom { background: var(--accent-soft); color: var(--accent); }
-.ctt-tag.ref { background: var(--bg-subtle); color: var(--text-muted); }
-.ctt-tag.unpriced { background: var(--amber-soft); color: var(--amber); }
-
-/* Quota + Forecast */
-.ctt-quota-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.ctt-q-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.ctt-ring-box { position: relative; width: 80px; height: 80px; flex-shrink: 0; }
-.ctt-ring-label {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  font-size: 15.5px;
-  font-variant-numeric: tabular-nums;
-}
-.ctt-ring-label span { font-size: 10px; font-weight: 500; color: var(--text-muted); }
-.ctt-pace { position: relative; height: 7px; background: var(--bg-subtle); border-radius: 999px; margin-top: 11px; }
-.ctt-pace-fill { height: 100%; border-radius: 999px; }
-.ctt-pace-mark { position: absolute; top: -4px; width: 2px; height: 15px; background: var(--amber); border-radius: 2px; }
-
-.ctt-forecast {
-  margin-top: 11px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--bg-sidebar);
-  border: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-.ctt-f-head { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 600; gap: 6px; flex-wrap: wrap; }
-.ctt-conf { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--green-soft); color: var(--green); }
-.ctt-conf.med { background: var(--accent-soft); color: var(--accent); }
-.ctt-conf.low { background: var(--amber-soft); color: var(--amber); }
-.ctt-f-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; font-variant-numeric: tabular-nums; }
-.ctt-f-label { font-size: 11px; color: var(--text-muted); }
-.ctt-f-val { font-size: 13.5px; font-weight: 700; color: var(--text); }
-.ctt-f-sub { font-size: 10.5px; color: var(--text-muted); }
-.ctt-f-note {
-  font-size: 11px;
-  color: var(--text-secondary);
-  padding-top: 6px;
-  border-top: 1px dashed var(--border);
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-/* Settings */
-.ctt-settings { border: 1px solid var(--border); border-radius: 13px; overflow: hidden; }
-.ctt-set-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 15px;
-  background: var(--bg-surface);
-  border-bottom: 1px solid var(--border);
-}
-.ctt-set-item:last-child { border-bottom: none; }
-.ctt-set-title { font-weight: 600; font-size: 12.5px; }
-.ctt-set-desc { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
-.ctt-switch { position: relative; width: 38px; height: 21px; flex-shrink: 0; display: inline-block; }
-.ctt-switch input { opacity: 0; width: 0; height: 0; }
-.ctt-slider { position: absolute; inset: 0; border-radius: 999px; background: var(--border-strong); cursor: pointer; transition: background 0.16s; }
-.ctt-slider::before {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 3px;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: #fff;
-  transition: transform 0.16s;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.25);
-}
-.ctt-switch input:checked + .ctt-slider { background: var(--accent); }
-.ctt-switch input:checked + .ctt-slider::before { transform: translateX(17px); }
-.ctt-textarea {
-  width: 100%;
-  min-height: 76px;
-  margin-top: 8px;
-  padding: 9px 11px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--code-bg);
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  resize: vertical;
-}
-
-@media (max-width: 780px) {
-  .ctt-kpi-grid { grid-template-columns: repeat(2, 1fr); }
-  .ctt-bento, .ctt-quota-grid { grid-template-columns: 1fr; }
-}
-`;
+import { SHARED_CSS } from './hud-styles.mjs';
 
 function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone = false, lifecycleMode = 'standalone-daemon' }) {
   return `(() => {
@@ -731,11 +26,56 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     document.dispatchEvent(new CustomEvent('codex-tokentools-teardown'));
     const staleHost = document.getElementById(HOST_ID);
     if (staleHost) staleHost.remove();
+    document.getElementById(STYLE_ID)?.remove();
   } catch {}
+
+  let disposed = false;
+  const cleanupTasks = [];
+  const abort = new AbortController();
+  function listen(target, type, handler, options) {
+    if (!target?.addEventListener) return;
+    target.addEventListener(type, handler, options);
+    cleanupTasks.push(() => target.removeEventListener(type, handler, options));
+  }
+  function dispose() {
+    if (disposed) return true;
+    disposed = true;
+    for (const cleanup of cleanupTasks.reverse()) {
+      try { cleanup(); } catch {}
+    }
+    cleanupTasks.length = 0;
+    return true;
+  }
 
   let rpcSeq = 0;
   const rpcPending = new Map();
+  cleanupTasks.push(() => {
+    abort.abort();
+    for (const entry of rpcPending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error('HUD_DISPOSED'));
+    }
+    rpcPending.clear();
+    if (window.__codexTokenToolsCleanup === dispose) {
+      delete window.__cttOnTelemetry;
+      delete window.__cttBridgeResolve;
+      delete window.__cttGetContextHint;
+      delete window.__codexTokenToolsCleanup;
+    }
+  });
+  window.__codexTokenToolsCleanup = dispose;
+  listen(document, 'codex-tokentools-teardown', dispose);
+
+  try {
+    return mount();
+  } catch (err) {
+    dispose();
+    throw err;
+  }
+
+  function mount() {
   window.__cttBridgeResolve = (reqId, ok, data) => {
+    if (disposed) return;
     const entry = rpcPending.get(reqId);
     if (!entry) return;
     rpcPending.delete(reqId);
@@ -745,6 +85,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
   };
 
   function apiCall(method, path, body) {
+    if (disposed) return Promise.reject(new Error('HUD_DISPOSED'));
     if (!STANDALONE && typeof window.__cttBridgeSend === 'function') {
       return new Promise((resolve, reject) => {
         const reqId = 'r_' + (++rpcSeq) + '_' + Date.now();
@@ -762,7 +103,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
         }
       });
     }
-    const opts = { method, headers: {} };
+    const opts = { method, headers: {}, signal: abort.signal };
     if (AUTH_TOKEN) opts.headers['X-CTT-Token'] = AUTH_TOKEN;
     if (body !== undefined || String(method || '').toUpperCase() === 'POST') {
       opts.headers['Content-Type'] = 'application/json';
@@ -791,6 +132,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     activeContextKey: '',
     inFlightTelemetryEpoch: -1,
     inFlightStateEpoch: -1,
+    stateRequestId: 0,
     // 主动查询额度状态横幅与交互视图
     syncingQuota: false,
     quotaRefreshNotice: null,
@@ -813,6 +155,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
   };
 
   const host = document.createElement('div');
+  cleanupTasks.push(() => host.remove());
   host.id = HOST_ID;
   // HUD 低于 Codex 浮层，侧栏入口高于原生侧栏 (40)、低于原生提示 (50)。
   // 主面板单独使用较高层叠级，打开时仍能正常显示遮罩并接收焦点。
@@ -831,14 +174,35 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
   scope.setAttribute('data-theme', 'light');
   shadow.appendChild(scope);
 
-  let hostStyleEl = document.getElementById(STYLE_ID);
-  if (!hostStyleEl) {
-    hostStyleEl = document.createElement('style');
+  const hostStyleEl = STANDALONE ? null : document.createElement('style');
+  if (hostStyleEl) {
     hostStyleEl.id = STYLE_ID;
+    cleanupTasks.push(() => hostStyleEl.remove());
     (document.head || document.documentElement).appendChild(hostStyleEl);
   }
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+  const previousHtml = new WeakMap();
+  function updateHtml(el, html) {
+    if (!el || disposed || previousHtml.get(el) === html) return false;
+    previousHtml.set(el, html);
+    el.innerHTML = html;
+    return true;
+  }
+
+  function rateSegments(points) {
+    const segments = [];
+    let current = [];
+    for (const point of points) {
+      if (point.yTps == null) {
+        if (current.length) segments.push(current);
+        current = [];
+      } else current.push(point);
+    }
+    if (current.length) segments.push(current);
+    return segments;
+  }
 
   function getSettings() {
     return ui.state?.settings || {
@@ -962,6 +326,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
   }
 
   function applyHostTheme() {
+    if (disposed) return;
     scope.setAttribute('data-theme', detectHostTheme());
   }
 
@@ -969,13 +334,15 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
   if (!STANDALONE && typeof MutationObserver === 'function') {
     const themeAttributes = { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] };
     hostThemeObserver = new MutationObserver(applyHostTheme);
+    cleanupTasks.push(() => hostThemeObserver.disconnect());
     hostThemeObserver.observe(document.documentElement, themeAttributes);
     if (document.body) hostThemeObserver.observe(document.body, themeAttributes);
   }
-  systemTheme?.addEventListener?.('change', applyHostTheme);
+  listen(systemTheme, 'change', applyHostTheme);
   applyHostTheme();
 
   function applyHostStyles() {
+    if (disposed) return;
     const s = getSettings();
     applyHostTheme();
     if (STANDALONE) return;
@@ -986,7 +353,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     if (s.customCssEnabled && ui.state?.customCss) {
       css += '\\n' + ui.state.customCss;
     }
-    hostStyleEl.textContent = css;
+    if (hostStyleEl.textContent !== css) hostStyleEl.textContent = css;
   }
 
   const BLANK_TITLES = new Set(['新聊天', '新建聊天', 'new chat', 'new thread', 'codex', 'chatgpt', '']);
@@ -1076,10 +443,10 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
 
           <div class="ctt-pill" id="cttPillSpeed">
             <span style="color:var(--accent);font-weight:700;" id="cttSpeedIcon">⚡</span>
-            <span><strong id="cttTps">--</strong> tok/s</span>
+            <span id="cttRateSummary" title="最近一步请求平均"><span id="cttRateLabel"></span><strong id="cttTps">—</strong> tok/s</span>
             <span style="color:var(--text-muted);" class="ctt-hide-narrow" id="cttTtft"></span>
             <svg class="ctt-hide-narrow" width="42" height="14" viewBox="0 0 42 14" style="margin-left:1px;">
-              <polyline id="cttSpark" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points="1,12 41,12" />
+              <path id="cttSpark" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
             <div class="ctt-popover ctt-pop-wide" id="cttPopSpeed"></div>
           </div>
@@ -1098,7 +465,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
             <span id="cttQ5Wrap">5h 剩余 <strong id="cttQ5Text">--</strong></span>
             <span class="ctt-divider"></span>
             <span id="cttQ7Wrap">7d 剩余 <strong id="cttQ7Text">--</strong></span>
-            <div class="ctt-popover align-right" style="width:316px;" id="cttPopQuota"></div>
+            <div class="ctt-popover ctt-pop-quota align-right" id="cttPopQuota"></div>
           </div>
 
           <button class="ctt-pill ctt-pill-trigger" id="cttHudOpenBtn">
@@ -1156,6 +523,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       lastPaddedEl = null;
     }
   }
+  cleanupTasks.push(clearComposerPadding);
 
   function ensureComposerPadding(wrap, height) {
     if (wrap !== lastPaddedEl) clearComposerPadding();
@@ -1234,6 +602,27 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       cur = cur.parentElement;
     }
     return card;
+  }
+
+  // 弹层水平收敛：窄输入框/窄窗口下，向左或向右溢出视口时按 8px 边距平移（只改 transform）。
+  // 用 offsetLeft/offsetWidth 计算布局位置，避开展开动画期间的 transform 干扰，也不强制同步样式刷新。
+  function clampPopoverToViewport(pillSelector) {
+    const pill = $(pillSelector);
+    const pop = pill?.querySelector('.ctt-popover');
+    if (!pill || !pop || !pop.offsetWidth) return;
+    const margin = 8;
+    const left = pill.getBoundingClientRect().left + pop.offsetLeft;
+    const right = left + pop.offsetWidth;
+    let shift = 0;
+    if (left < margin) shift = margin - left;
+    else if (right > window.innerWidth - margin) shift = window.innerWidth - margin - right;
+    pop.style.setProperty('--ctt-pop-x', Math.abs(shift) >= 0.5 ? shift.toFixed(1) + 'px' : '0px');
+  }
+
+  function clampAllPopovers() {
+    clampPopoverToViewport('#cttPillCtx');
+    clampPopoverToViewport('#cttPillSpeed');
+    clampPopoverToViewport('#cttPillQuota');
   }
 
   function updateAnchorPositions() {
@@ -1336,6 +725,18 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     return ui.state?.quota || ui.state?.quotaSummary || {};
   }
 
+  function updateQuotaSummary(summary) {
+    if (!summary) return;
+    const cached = ui.state.quota || ui.state.quotaSummary;
+    if (cached?.accountKey === summary.accountKey && ui.selectedLimitId &&
+        cached.activeLimitId === ui.selectedLimitId && summary.activeLimitId !== ui.selectedLimitId) return;
+    ui.state.quotaSummary = summary;
+    const previous = ui.state.quota;
+    if (!previous) return;
+    const sameGroup = previous.accountKey === summary.accountKey && previous.activeLimitId === summary.activeLimitId;
+    ui.state.quota = sameGroup ? { ...previous, ...summary } : { ...summary, curve: {}, history: [] };
+  }
+
   function quotaGroupLabel(limitId, limitName) {
     if (!limitId || limitId === 'codex') return 'Codex 主额度';
     return limitName || limitId;
@@ -1347,6 +748,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
   }
 
   function renderHud() {
+    if (disposed) return;
     renderConnectionState();
     if (STANDALONE || !ui.state) return;
 
@@ -1405,7 +807,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
         ? '<button type="button" class="ctt-pop-pin-btn active" data-unpin-pop="ctx" title="取消固定">已固定 ✕</button>'
         : '<button type="button" class="ctt-pop-pin-btn" data-pin-pop="ctx" title="点击固定悬浮窗">固定</button>';
 
-      $('#cttPopCtx').innerHTML = \`
+      updateHtml($('#cttPopCtx'), \`
         <div class="ctt-pop-head">
           <span>当前上下文：\${fmtTokens(ctx.used)} / \${fmtTokens(ctx.window)} (\${pct}%)</span>
           <span class="ctt-pop-head-right">
@@ -1432,7 +834,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
           <span>上下文压缩：\${ctx.compactions || 0} 次 · 对话 \${cur.userTurns || 0} 轮</span>
           <span class="ctt-green">缓存命中 \${(ctx.cacheHitRate * 100).toFixed(1)}%</span>
         </div>
-      \`;
+      \`);
     } else {
       arc?.setAttribute('stroke-dashoffset', '47.12');
       arc?.setAttribute('stroke', 'var(--border-strong)');
@@ -1445,12 +847,12 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       const emptyPinBtn = ui.pinnedPopover === 'ctx'
         ? '<button type="button" class="ctt-pop-pin-btn active" data-unpin-pop="ctx">已固定 ✕</button>'
         : '';
-      $('#cttPopCtx').innerHTML = \`
+      updateHtml($('#cttPopCtx'), \`
         <div class="ctt-pop-head"><span>上下文窗口</span>\${emptyPinBtn}</div>
         \${cur.matchStatus === 'ambiguous'
           ? '<div style="color:var(--amber);font-size:12px;">检测到多个同名聊天且当前 URL 未暴露唯一会话 ID，为防止数据串台暂不绑定；发送新消息后将自动识别。</div>'
           : '<div style="color:var(--text-muted);font-size:12px;">当前对话尚无已完成的 Token 记录，发送首条消息后自动展示上下文占用与构成拆解。</div>'}
-      \`;
+      \`);
     }
 
     // 2. 速率胶囊（支持点击固定停留 + 鼠标沿曲线查看各时间点速率/缓存/首字/耗时）
@@ -1458,32 +860,33 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     const act = sp.activityState || 'idle';
     pillSp?.classList.toggle('is-streaming', act === 'streaming');
     pillSp?.classList.toggle('is-waiting-tool', act === 'waiting_tool');
-    $('#cttTps').textContent = sp.tps > 0 ? sp.tps.toFixed(1) : '--';
+    const earlier = sp.method === 'request_average' ? null : sp.lastMeasured;
+    const rate = earlier || (sp.method === 'request_average' ? sp : null);
+    $('#cttRateSummary').title = earlier ? '上次可测请求 ' + fmtTimeHms(earlier.tsMs) : '最近一步请求平均';
+    $('#cttRateLabel').textContent = earlier ? '上次 ' : '';
+    $('#cttTps').textContent = rate ? rate.tps.toFixed(1) : '—';
 
     const ttftLabel = sp.ttftMs > 0
-      ? ((sp.ttftType === 'first_visible_token' ? '首字 ' : '首响≈') + (sp.ttftMs / 1000).toFixed(1) + 's')
+      ? ('首响≈' + (sp.ttftMs / 1000).toFixed(1) + 's')
       : (act === 'waiting_tool' ? '工具执行中' : act === 'running' ? '思考中' : '');
     $('#cttTtft').textContent = ttftLabel;
 
     const hist = Array.isArray(sp.history) ? sp.history : [];
     const maxTps = Math.max(40, ...hist.map((h) => h.tps || 0));
-    if (hist.length >= 2) {
-      const pts = hist.map((h, i) => {
-        const x = 1 + (i / (hist.length - 1)) * 40;
-        const y = 12 - Math.min(10, ((h.tps || 0) / maxTps) * 10);
-        return x.toFixed(1) + ',' + y.toFixed(1);
-      }).join(' ');
-      $('#cttSpark')?.setAttribute('points', pts);
-    } else {
-      $('#cttSpark')?.setAttribute('points', '1,12 41,12');
-    }
+    const sparkPoints = hist.map((h, i) => ({
+      x: (1 + (i / Math.max(1, hist.length - 1)) * 40).toFixed(1),
+      yTps: h.method === 'request_average' ? (12 - (h.tps / maxTps) * 10).toFixed(1) : null
+    }));
+    const sparkPath = rateSegments(sparkPoints).map((seg) => seg
+      .map((p, i) => (i ? 'L' : 'M') + p.x + ',' + p.yTps).join(' ')).join(' ');
+    if ($('#cttSpark')?.getAttribute('d') !== sparkPath) $('#cttSpark')?.setAttribute('d', sparkPath);
 
     const actText = act === 'streaming' ? '模型流式输出中' : act === 'waiting_tool' ? '等待本地工具返回' : act === 'running' ? '请求处理中' : '空闲';
     const spdSig = [
       act,
       ui.pinnedPopover === 'speed' ? '1' : '0',
       hist.length,
-      hist.map((h) => (h.tsMs || 0) + ':' + (h.tps || 0) + ':' + (h.cacheHitPct || 0)).join(',')
+      JSON.stringify(hist)
     ].join('|');
 
     const popSpeedEl = $('#cttPopSpeed');
@@ -1498,12 +901,12 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
 
       const geoPts = hist.map((h, i) => {
         const x = hist.length === 1 ? (padL + plotW / 2) : (padL + (i / (hist.length - 1)) * plotW);
-        const yTps = botY - Math.min(plotH, ((h.tps || 0) / maxTps) * plotH);
+        const yTps = h.method === 'request_average' ? botY - (h.tps / maxTps) * plotH : null;
         const yCache = botY - Math.min(plotH, ((h.cacheHitPct || 0) / 100) * plotH);
         return {
           idx: i,
           x: Number(x.toFixed(1)),
-          yTps: Number(yTps.toFixed(1)),
+          yTps: yTps == null ? null : Number(yTps.toFixed(1)),
           yCache: Number(yCache.toFixed(1)),
           step: h
         };
@@ -1513,13 +916,13 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
         ui.selectedSpeedIdx = geoPts.length - 1;
       }
 
-      const tpsLine = geoPts.map((p) => p.x + ',' + p.yTps).join(' ');
+      const segments = rateSegments(geoPts);
       const cacheLine = geoPts.map((p) => p.x + ',' + p.yCache).join(' ');
-      const areaPath = geoPts.length >= 2
-        ? ('M' + geoPts[0].x + ',' + botY + ' ' + geoPts.map((p) => 'L' + p.x + ',' + p.yTps).join(' ') + ' L' + geoPts[geoPts.length - 1].x + ',' + botY + ' Z')
-        : '';
-
-      const nodesSvg = geoPts.map((p) =>
+      const rateLines = segments.filter((seg) => seg.length >= 2).map((seg) => {
+        const points = seg.map((p) => p.x + ',' + p.yTps).join(' ');
+        return \`<polyline fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="\${points}" />\`;
+      }).join('');
+      const nodesSvg = geoPts.filter((p) => p.yTps != null).map((p) =>
         \`<circle cx="\${p.x}" cy="\${p.yTps}" r="2.7" fill="var(--bg-surface)" stroke="var(--accent)" stroke-width="1.6" />\`
       ).join('');
 
@@ -1538,28 +941,21 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
         ? '<button type="button" class="ctt-pop-pin-btn active" data-unpin-pop="speed" title="取消固定">已固定 ✕</button>'
         : '<button type="button" class="ctt-pop-pin-btn" data-pin-pop="speed" title="点击固定悬浮窗">固定</button>';
 
-      popSpeedEl.innerHTML = \`
+      updateHtml(popSpeedEl, \`
         <div class="ctt-pop-head">
-          <span>生成速率曲线（\${actText}）</span>
+          <span>请求平均（\${actText}）</span>
           <span class="ctt-pop-head-right">\${spdPinBtn}</span>
         </div>
         \${geoPts.length >= 1 ? \`
           <svg id="cttSpdSvg" width="100%" height="94" viewBox="0 0 340 94" style="display:block;margin-bottom:7px;">
-            <defs>
-              <linearGradient id="cttSpdGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.24" />
-                <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.02" />
-              </linearGradient>
-            </defs>
             <line x1="\${padL}" y1="\${topY}" x2="\${padL + plotW}" y2="\${topY}" stroke="var(--border)" stroke-dasharray="3 3" />
             <line x1="\${padL}" y1="\${topY + plotH / 2}" x2="\${padL + plotW}" y2="\${topY + plotH / 2}" stroke="var(--border)" stroke-dasharray="3 3" />
             <line x1="\${padL}" y1="\${botY}" x2="\${padL + plotW}" y2="\${botY}" stroke="var(--border)" />
             <text x="2" y="\${topY + 4}" font-size="9" fill="var(--text-muted)">\${Math.round(maxTps)}</text>
             <text x="2" y="\${topY + plotH / 2 + 3}" font-size="9" fill="var(--text-muted)">\${Math.round(maxTps / 2)}</text>
             <text x="12" y="\${botY + 3}" font-size="9" fill="var(--text-muted)">0</text>
-            \${areaPath ? \`<path d="\${areaPath}" fill="url(#cttSpdGrad)" />\` : ''}
             \${geoPts.length >= 2 ? \`<polyline fill="none" stroke="var(--green)" stroke-width="1.4" stroke-dasharray="4 3" points="\${cacheLine}" />\` : ''}
-            \${geoPts.length >= 2 ? \`<polyline fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="\${tpsLine}" />\` : ''}
+            \${rateLines}
             \${nodesSvg}
             <line id="cttSpdCross" x1="0" y1="\${topY}" x2="0" y2="\${botY}" stroke="var(--accent)" stroke-width="1" stroke-dasharray="2 2" style="display:none;" />
             <circle id="cttSpdActCache" cx="0" cy="0" r="3.4" fill="var(--green)" stroke="var(--bg-surface)" stroke-width="1.5" style="display:none;" />
@@ -1572,10 +968,10 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
         \` : '<div style="text-align:center;color:var(--text-muted);padding:16px 6px;font-size:12px;">等待本会话产生首条已完成响应后自动绘制各时间段速率曲线。</div>'}
         <div class="ctt-spd-detail" id="cttSpdDetail"></div>
         <div class="ctt-pop-foot" style="margin-top:0;">
-          <span><i class="ctt-dot" style="background:var(--accent);margin-right:3px;"></i>速率 tok/s · <i class="ctt-dot" style="background:var(--green);margin:0 3px 0 4px;"></i>缓存%</span>
+          <span><i class="ctt-dot" style="background:var(--accent);margin-right:3px;"></i>请求平均 tok/s · <i class="ctt-dot" style="background:var(--green);margin:0 3px 0 4px;"></i>缓存%</span>
           <span>共最近 \${hist.length} 步</span>
         </div>
-      \`;
+      \`);
       updateSpeedInspector(ui.selectedSpeedIdx);
     }
 
@@ -1584,8 +980,8 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     const q7Pct = remainingQuotaPercent(p7) ?? 0;
     $('#cttQ5Arc')?.setAttribute('stroke-dashoffset', (34.56 * (1 - q5Pct / 100)).toFixed(1));
     $('#cttQ7Arc')?.setAttribute('stroke-dashoffset', (56.55 * (1 - q7Pct / 100)).toFixed(1));
-    $('#cttQ5Wrap').innerHTML = \`\${esc(s5Label)} 剩余 <strong id="cttQ5Text">\${esc(fmtRemainingQuota(p5))}</strong>\`;
-    $('#cttQ7Wrap').innerHTML = \`\${esc(s7Label)} 剩余 <strong id="cttQ7Text">\${esc(fmtRemainingQuota(p7))}</strong>\`;
+    updateHtml($('#cttQ5Wrap'), \`\${esc(s5Label)} 剩余 <strong id="cttQ5Text">\${esc(fmtRemainingQuota(p5))}</strong>\`);
+    updateHtml($('#cttQ7Wrap'), \`\${esc(s7Label)} 剩余 <strong id="cttQ7Text">\${esc(fmtRemainingQuota(p7))}</strong>\`);
 
     const renderPopRow = (w, barColor) => {
       const f = w?.forecast || {};
@@ -1621,7 +1017,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       \`;
     };
 
-    $('#cttPopQuota').innerHTML = \`
+    updateHtml($('#cttPopQuota'), \`
       <div class="ctt-pop-head">
         <span>额度监控（\${esc(activeQuotaGroupLabel(q))}）</span>
         <span class="ctt-pop-sub">\${esc(q.planType || 'Codex')}</span>
@@ -1634,7 +1030,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
         <span>采样：\${fmtDateTimeShort(q.observedAtMs)}</span>
         <span class="ctt-accent">打开「额度」↗</span>
       </div>
-    \`;
+    \`);
 
     updateAnchorPositions();
   }
@@ -1702,8 +1098,12 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     const capBanner = ui.range === 'all' && cov.cappedByFileLimit
       ? \`<div class="ctt-notice info">覆盖范围提示：本地共发现 \${cov.totalDiscoveredFiles} 份会话文件，已优先扫描全部活跃会话及最新归档共 \${cov.scannedFiles} 份（最早记录至 \${fmtDateTimeShort(cov.earliestEventMs)}）。</div>\`
       : '';
+    const coverageErrors = (cov.readErrors || 0) + (cov.statErrors || 0);
+    const scanBanner = coverageErrors || cov.droppedLines
+      ? \`<div class="ctt-notice warn">会话日志扫描 · 读取异常 \${coverageErrors} · 跳过坏行 \${cov.droppedLines || 0}\${cov.lastReadError ? ' · ' + esc(cov.lastReadError) : ''}</div>\`
+      : '';
 
-    $('#ctt-panel-overview').innerHTML = \`
+    updateHtml($('#ctt-panel-overview'), \`
       <div class="ctt-row">
         <div class="ctt-seg" data-seg="range">
           \${[['today','今日'],['5h','5 小时'],['week','本周(周一至今)'],['7d','近 7 天'],['30d','30 天'],['all','全部']].map(([k,l]) =>
@@ -1725,10 +1125,11 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
 
       \${unpricedBanner}
       \${capBanner}
+      \${scanBanner}
 
       <div class="ctt-kpi-grid">
         <div class="ctt-card">
-          <div class="ctt-kpi-label"><span>模型调用步数</span><span class="ctt-accent" title="基于 rollout 单步生成跨度估算">\${t.avgTps > 0 ? ('步均≈' + t.avgTps + ' tok/s') : ''}</span></div>
+          <div class="ctt-kpi-label"><span>模型调用步数</span><span class="ctt-accent" title="可测请求的总输出 Token ÷ 总请求耗时">\${t.avgTps > 0 ? ('请求平均 ' + t.avgTps + ' tok/s') : ''}</span></div>
           <div class="ctt-kpi-val">\${t.requests}</div>
           <div class="ctt-kpi-sub">跨 \${t.sessions} 个会话 · 约 \${t.userTurns} 轮提问</div>
         </div>
@@ -1799,7 +1200,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       <div class="ctt-card">
         <div class="ctt-sec-title">
           <span>模型用量明细</span>
-          <span class="ctt-sec-hint">步均速率为 rollout 生成耗时均值 · 历史金额按当前价目表重算</span>
+          <span class="ctt-sec-hint">请求平均使用总输出 Token ÷ 总请求耗时 · 历史金额按当前价目表重算</span>
         </div>
         <table class="ctt-table">
           <thead>
@@ -1809,14 +1210,14 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
               <th class="num">输入 Token</th>
               <th class="num">输出 Token</th>
               <th class="num">缓存命中</th>
-              <th class="num">步均速率</th>
+              <th class="num">请求平均</th>
               <th class="num">API 参考费用</th>
             </tr>
           </thead>
           <tbody>\${modelRows}</tbody>
         </table>
       </div>
-    \`;
+    \`);
   }
 
   function renderForecastCard(roleTag, win, colorVar, isSecondary) {
@@ -1990,9 +1391,11 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       cross.style.display = '';
     }
     if (dotT) {
-      dotT.setAttribute('cx', pt.x);
-      dotT.setAttribute('cy', pt.yTps);
-      dotT.style.display = '';
+      dotT.style.display = pt.yTps == null ? 'none' : '';
+      if (pt.yTps != null) {
+        dotT.setAttribute('cx', pt.x);
+        dotT.setAttribute('cy', pt.yTps);
+      }
     }
     if (dotC) {
       dotC.setAttribute('cx', pt.x);
@@ -2000,19 +1403,19 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       dotC.style.display = '';
     }
 
-    const srcTag = h.method === 'logs_sqlite' ? 'SQLite 精测' : '日志估算';
-    const ttftName = h.ttftType === 'first_visible_token' ? '首字耗时' : '首响估算';
+
     const isLatest = safeIdx === geo.length - 1;
     detailEl.innerHTML = \`
       <div class="ctt-spd-detail-head">
         <span><strong>\${fmtTimeHms(h.tsMs)}</strong> · 第 \${safeIdx + 1}/\${geo.length} 步\${isLatest ? '（最新）' : ''}</span>
-        <span>\${srcTag}</span>
+        <span>已完成请求</span>
       </div>
       <div class="ctt-pop-grid">
-        <div class="ctt-pop-row"><span class="ctt-legend"><i class="ctt-dot" style="background:var(--accent)"></i>输出速率</span><strong>\${h.tps > 0 ? h.tps.toFixed(1) + ' tok/s' : '--'}</strong></div>
+        <div class="ctt-pop-row"><span class="ctt-legend"><i class="ctt-dot" style="background:var(--accent)"></i>请求平均</span><strong>\${h.method === 'request_average' ? h.tps.toFixed(1) + ' tok/s' : '—'}</strong></div>
         <div class="ctt-pop-row"><span class="ctt-legend"><i class="ctt-dot" style="background:var(--green)"></i>缓存命中</span><strong>\${Number.isFinite(h.cacheHitPct) ? h.cacheHitPct.toFixed(1) + '%' : '--'}</strong></div>
-        <div class="ctt-pop-row"><span class="ctt-legend">\${ttftName}</span><strong>\${h.ttftMs > 0 ? (h.ttftMs / 1000).toFixed(2) + ' s' : '--'}</strong></div>
-        <div class="ctt-pop-row"><span class="ctt-legend">输出 / 耗时</span><strong>\${fmtTokens(h.output || 0)} · \${h.durationMs > 0 ? (h.durationMs / 1000).toFixed(1) + 's' : '--'}</strong></div>
+        <div class="ctt-pop-row"><span class="ctt-legend">首响估算</span><strong>\${h.ttftMs > 0 ? (h.ttftMs / 1000).toFixed(2) + ' s' : '--'}</strong></div>
+        <div class="ctt-pop-row"><span class="ctt-legend">输出 / 总耗时</span><strong>\${fmtTokens(h.output || 0)} · \${h.durationMs > 0 ? (h.durationMs / 1000).toFixed(1) + 's' : '--'}</strong></div>
+        <div class="ctt-pop-row"><span class="ctt-legend" title="缺少服务端解码耗时">生成速率</span><strong>—</strong></div>
       </div>
     \`;
   }
@@ -2218,10 +1621,10 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       const renderRichSegs = (segs, strokeColor, gradId, width) => segs.map((seg) => {
         if (seg.length === 1) {
           const x = mapX(seg[0].tsMs);
-          const y = mapY(seg[0].pct);
+          const y = mapY(seg[0].plotPct ?? seg[0].pct);
           return \`<circle cx="\${x}" cy="\${y}" r="3.4" fill="\${strokeColor}" stroke="var(--bg-surface)" stroke-width="1.4" />\`;
         }
-        const coords = seg.map((p) => ({ x: mapX(p.tsMs), y: mapY(p.pct) }));
+        const coords = seg.map((p) => ({ x: mapX(p.tsMs), y: mapY(p.plotPct ?? p.pct) }));
         const linePts = coords.map((c) => c.x + ',' + c.y).join(' ');
         const areaD = 'M' + coords[0].x + ',' + botY + ' ' + coords.map((c) => 'L' + c.x + ',' + c.y).join(' ') + ' L' + coords[coords.length - 1].x + ',' + botY + ' Z';
         const firstC = coords[0];
@@ -2243,6 +1646,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
         for (const p of seg) {
           const e = byTs.get(p.tsMs) || { tsMs: p.tsMs, pUsed: null, sUsed: null };
           e.pUsed = p.pct;
+          e.pPlot = p.plotPct ?? p.pct;
           byTs.set(p.tsMs, e);
         }
       }
@@ -2250,6 +1654,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
         for (const p of seg) {
           const e = byTs.get(p.tsMs) || { tsMs: p.tsMs, pUsed: null, sUsed: null };
           e.sUsed = p.pct;
+          e.sPlot = p.plotPct ?? p.pct;
           byTs.set(p.tsMs, e);
         }
       }
@@ -2260,10 +1665,10 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
           x: mapX(u.tsMs),
           pUsed: u.pUsed,
           pRem: u.pUsed != null ? Math.max(0, 100 - u.pUsed) : null,
-          pY: u.pUsed != null ? mapY(u.pUsed) : null,
+          pY: u.pUsed != null ? mapY(u.pPlot) : null,
           sUsed: u.sUsed,
           sRem: u.sUsed != null ? Math.max(0, 100 - u.sUsed) : null,
-          sY: u.sUsed != null ? mapY(u.sUsed) : null
+          sY: u.sUsed != null ? mapY(u.sPlot) : null
         });
       }
 
@@ -2295,11 +1700,12 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     const pLabel = q.primary?.labelShort || '5h';
     const sLabel = q.secondary?.labelShort || '7d';
 
-    $('#ctt-panel-quota').innerHTML = \`
+    const quotaRendered = updateHtml($('#ctt-panel-quota'), \`
       <div class="ctt-row">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <strong style="font-size:13.5px;">额度监测与总额度预测</strong>
           \${quotaGroupSelector}
+          \${q.accountKey === 'default' && q.observedAtMs ? '<span class="ctt-notice info">账号未确认</span>' : ''}
           <span style="font-size:11.5px;color:var(--text-muted);">最后有效采样：\${q.observedAtMs ? fmtDateTimeShort(q.observedAtMs) : '暂无'}</span>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -2363,8 +1769,8 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       <div class="ctt-card-soft" style="font-size:11.5px;color:var(--text-secondary);">
         <strong>口径说明：</strong>预测容量仅根据<strong>本机近期日志在同重置窗口内观测到的模型调用步数</strong>与当前 API 参考价目表折算；若同一账号同时在其他设备或网页/云端消耗额度，官方百分比会包含外部消耗，本机仅对可对齐区间进行反推。
       </div>
-    \`;
-    updateQuotaInspector(timeline.length - 1);
+    \`);
+    if (quotaRendered) updateQuotaInspector(timeline.length - 1);
   }
 
   function renderPricingTab() {
@@ -2392,7 +1798,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       \`;
     }).join('') || '<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">暂无模型记录</td></tr>';
 
-    $('#ctt-panel-pricing').innerHTML = \`
+    updateHtml($('#ctt-panel-pricing'), \`
       <div class="ctt-row">
         <div>
           <strong style="font-size:13.5px;">官方 API 单价（Standard 短上下文 · USD / 百万 Token）</strong>
@@ -2414,7 +1820,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
           <tbody>\${rowsHtml}</tbody>
         </table>
       </div>
-    \`;
+    \`);
   }
 
   function renderSettingsTab() {
@@ -2440,7 +1846,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       return \`\${d.file} (\${d.driver || sq.preferredDriver || 'ok'})\`;
     };
 
-    $('#ctt-panel-settings').innerHTML = \`
+    updateHtml($('#ctt-panel-settings'), \`
       \${setNoticeHtml}
       <div class="ctt-settings">
         <div class="ctt-set-item">
@@ -2529,7 +1935,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
           SQLite 数据源 → 状态库: \${esc(fmtDbDiag(sq.stateDb))} · 日志库: \${esc(fmtDbDiag(sq.logsDb))}
         </div>
       </div>
-    \`;
+    \`);
   }
 
   function hasFocusInside(selector) {
@@ -2540,8 +1946,11 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
   }
 
   function renderActiveTab({ fromPoll = false } = {}) {
-    if (!ui.state) return;
+    if (disposed || !ui.state) return;
     if (ui.tab === 'overview') {
+      const selection = shadow.getSelection?.() || window.getSelection?.();
+      const selecting = selection && !selection.isCollapsed && $('#ctt-panel-overview')?.contains(selection.anchorNode);
+      if (fromPoll && (hasFocusInside('#ctt-panel-overview') || selecting)) return;
       renderOverviewTab();
     } else if (ui.tab === 'quota') {
       renderQuotaTab({ fromPoll });
@@ -2588,6 +1997,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
   }
 
   async function pollHudTelemetry() {
+    if (disposed) return;
     const { hint, epoch } = syncContextEpoch();
     // 同一会话若已有在途遥测请求，则跳过本轮，绝不用新序号把慢请求饿死
     if (ui.inFlightTelemetryEpoch === epoch) return;
@@ -2603,7 +2013,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
 
     try {
       const tele = await apiCall('GET', '/api/telemetry?' + qs.toString());
-      if (epoch !== ui.contextEpoch) return; // 切换会话前发出的旧请求直接丢弃
+      if (disposed || epoch !== ui.contextEpoch) return;
 
       ui.backendOnline = true;
       ui.lastSyncOkMs = Date.now();
@@ -2622,21 +2032,13 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
         ui.state.settings = tele.settings;
         ui.state.customCss = tele.customCss;
         ui.state.current = tele.current;
-        ui.state.quotaSummary = tele.quotaSummary;
         ui.state.status = tele.status;
-        if (ui.state.quota && tele.quotaSummary) {
-          ui.state.quota.activeLimitId = tele.quotaSummary.activeLimitId;
-          ui.state.quota.buckets = tele.quotaSummary.buckets;
-          ui.state.quota.planType = tele.quotaSummary.planType;
-          ui.state.quota.observedAtMs = tele.quotaSummary.observedAtMs;
-          ui.state.quota.primary = tele.quotaSummary.primary;
-          ui.state.quota.secondary = tele.quotaSummary.secondary;
-        }
+        updateQuotaSummary(tele.quotaSummary);
       }
       applyHostStyles();
       renderHud();
     } catch (err) {
-      if (epoch !== ui.contextEpoch) return;
+      if (disposed || epoch !== ui.contextEpoch) return;
       ui.backendOnline = false;
       ui.lastSyncError = err?.message || 'OFFLINE';
       renderHud();
@@ -2648,9 +2050,11 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
   }
 
   async function refreshFullState({ force = false, fromPoll = false } = {}) {
+    if (disposed) return;
     const { hint, epoch } = syncContextEpoch();
     if (fromPoll && ui.inFlightStateEpoch === epoch) return;
     ui.inFlightStateEpoch = epoch;
+    const requestId = ++ui.stateRequestId;
 
     const qs = new URLSearchParams({
       range: ui.range,
@@ -2665,7 +2069,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
 
     try {
       const nextState = await apiCall('GET', '/api/state?' + qs.toString());
-      if (epoch !== ui.contextEpoch) return;
+      if (disposed || requestId !== ui.stateRequestId || epoch !== ui.contextEpoch) return;
 
       ui.backendOnline = true;
       ui.lastSyncOkMs = Date.now();
@@ -2675,12 +2079,12 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       renderHud();
       if (ui.open) renderActiveTab({ fromPoll });
     } catch (err) {
-      if (epoch !== ui.contextEpoch) return;
+      if (disposed || requestId !== ui.stateRequestId || epoch !== ui.contextEpoch) return;
       ui.backendOnline = false;
       ui.lastSyncError = err?.message || 'OFFLINE';
       renderHud();
     } finally {
-      if (ui.inFlightStateEpoch === epoch) {
+      if (requestId === ui.stateRequestId && ui.inFlightStateEpoch === epoch) {
         ui.inFlightStateEpoch = -1;
       }
     }
@@ -2704,6 +2108,8 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     $('#cttPillCtx')?.classList.toggle('is-pinned', next === 'ctx');
     $('#cttPillSpeed')?.classList.toggle('is-pinned', next === 'speed');
     renderHud();
+    if (next === 'ctx') clampPopoverToViewport('#cttPillCtx');
+    else if (next === 'speed') clampPopoverToViewport('#cttPillSpeed');
   }
 
   function openPanel(tab = 'overview') {
@@ -2744,6 +2150,14 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
   $('#cttRailBtn')?.addEventListener('click', () => ui.open ? closePanel() : openPanel(ui.tab));
   $('#cttHudOpenBtn')?.addEventListener('click', () => openPanel('overview'));
   $('#cttPillQuota')?.addEventListener('click', () => openPanel('quota'));
+  for (const pillId of ['#cttPillCtx', '#cttPillSpeed', '#cttPillQuota']) {
+    $(pillId)?.addEventListener('mouseenter', () => clampPopoverToViewport(pillId), { passive: true });
+  }
+  // 窗口尺寸变化后要等锚点重排完成再收敛，所以延后两帧读取布局
+  listen(window, 'resize', () => {
+    requestAnimationFrame(() => requestAnimationFrame(clampAllPopovers));
+  });
+
   $('#cttPillCtx')?.addEventListener('click', (e) => {
     if (e.target.closest('[data-unpin-pop]')) {
       e.stopPropagation();
@@ -2944,7 +2358,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     setPinnedPopover(null);
   };
   if (!STANDALONE) {
-    document.addEventListener('pointerdown', onOutsidePointerDown, true);
+    listen(document, 'pointerdown', onOutsidePointerDown, true);
   }
 
   // 全局快捷键 Alt+Shift+T、Esc 与打开态弹层 Tab 焦点环限制
@@ -2986,10 +2400,10 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
       }
     }
   };
-  window.addEventListener('keydown', onKeydown, true);
+  listen(window, 'keydown', onKeydown, true);
 
   window.__cttOnTelemetry = (payload) => {
-    if (!payload) return;
+    if (disposed || !payload) return;
     const hint = detectActiveContextHint();
     if (!STANDALONE && hint.key !== ui.activeContextKey) return;
     ui.backendOnline = true;
@@ -2999,30 +2413,22 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     if (payload.customCss !== undefined) ui.state.customCss = payload.customCss;
     if (payload.status) ui.state.status = payload.status;
     if (payload.current && (STANDALONE || !hint.isBlank)) ui.state.current = payload.current;
-    if (payload.quotaSummary) {
-      ui.state.quotaSummary = payload.quotaSummary;
-      if (ui.state.quota) {
-        ui.state.quota.activeLimitId = payload.quotaSummary.activeLimitId;
-        ui.state.quota.buckets = payload.quotaSummary.buckets;
-        ui.state.quota.planType = payload.quotaSummary.planType;
-        ui.state.quota.observedAtMs = payload.quotaSummary.observedAtMs;
-        ui.state.quota.primary = payload.quotaSummary.primary;
-        ui.state.quota.secondary = payload.quotaSummary.secondary;
-      }
-    }
+    updateQuotaSummary(payload.quotaSummary);
     applyHostStyles();
     renderHud();
-    if (ui.open && ui.tab === 'quota') renderQuotaTab();
+    if (ui.open && ui.tab === 'quota') renderQuotaTab({ fromPoll: true });
   };
 
   let es = null;
   if (STANDALONE) {
     try {
       es = new EventSource(API_BASE + '/api/events');
+      cleanupTasks.push(() => es.close());
       es.addEventListener('telemetry', (ev) => {
         try { window.__cttOnTelemetry(JSON.parse(ev.data)); } catch {}
       });
       es.onerror = () => {
+        if (disposed) return;
         ui.backendOnline = false;
         renderConnectionState();
       };
@@ -3030,11 +2436,12 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
   }
 
   let rafId = 0;
+  cleanupTasks.push(() => { if (rafId) cancelAnimationFrame(rafId); });
   const scheduleLayout = () => {
-    if (rafId || STANDALONE) return;
+    if (disposed || rafId || STANDALONE) return;
     rafId = requestAnimationFrame(() => {
       rafId = 0;
-      applyHostStyles();
+      if (disposed) return;
       updateAnchorPositions();
       const { changed } = syncContextEpoch();
       if (changed) {
@@ -3044,53 +2451,26 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
     });
   };
 
-  window.addEventListener('resize', scheduleLayout);
-  window.addEventListener('hashchange', scheduleLayout);
-  window.addEventListener('popstate', scheduleLayout);
+  listen(window, 'resize', scheduleLayout);
+  listen(window, 'hashchange', scheduleLayout);
+  listen(window, 'popstate', scheduleLayout);
 
   let mutObs = null;
   if (!STANDALONE && typeof MutationObserver !== 'undefined') {
     mutObs = new MutationObserver(scheduleLayout);
+    cleanupTasks.push(() => mutObs.disconnect());
     mutObs.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: false });
   }
 
   // 面板关闭时仅请求轻量 /api/telemetry；面板打开时才刷新完整 /api/state
   const pollId = setInterval(() => {
-    if (document.visibilityState === 'hidden') return;
+    if (disposed || document.visibilityState === 'hidden') return;
     if (ui.open) refreshFullState({ force: false, fromPoll: true });
     else pollHudTelemetry();
   }, STANDALONE ? 8000 : 2500);
+  cleanupTasks.push(() => clearInterval(pollId));
 
   window.__cttGetContextHint = detectActiveContextHint;
-
-  window.__codexTokenToolsCleanup = () => {
-    clearInterval(pollId);
-    if (rafId) cancelAnimationFrame(rafId);
-    window.removeEventListener('resize', scheduleLayout);
-    window.removeEventListener('hashchange', scheduleLayout);
-    window.removeEventListener('popstate', scheduleLayout);
-    window.removeEventListener('keydown', onKeydown, true);
-    document.removeEventListener('pointerdown', onOutsidePointerDown, true);
-    document.removeEventListener('codex-tokentools-teardown', onExternalTeardown);
-    try { mutObs?.disconnect(); } catch {}
-    try { es?.close(); } catch {}
-    clearComposerPadding();
-    try { host.remove(); } catch {}
-    try { hostStyleEl.textContent = ''; } catch {}
-    hostThemeObserver?.disconnect();
-    systemTheme?.removeEventListener?.('change', applyHostTheme);
-    delete window.__cttOnTelemetry;
-    delete window.__cttBridgeResolve;
-    delete window.__cttGetContextHint;
-    delete window.__codexTokenToolsCleanup;
-    return true;
-  };
-  const onExternalTeardown = () => {
-    if (typeof window.__codexTokenToolsCleanup === 'function') {
-      window.__codexTokenToolsCleanup();
-    }
-  };
-  document.addEventListener('codex-tokentools-teardown', onExternalTeardown);
 
   if (STANDALONE) {
     refreshFullState({ force: false, fromPoll: false });
@@ -3100,6 +2480,7 @@ function buildClientRuntimeSource({ apiBase, version, authToken = '', standalone
 
   // 同步返回真实挂载确认对象，供 CDP 管理器核验无异常就绪
   return { ok: true, mounted: Boolean(host.isConnected && shadow), version: VERSION };
+  }
 })();`;
 }
 

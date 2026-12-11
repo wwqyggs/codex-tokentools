@@ -5,7 +5,7 @@
  * 0) 全部 JS 模块、Shell 脚本以及动态生成的内嵌/独立前端脚本语法校验
  * 1) 额度回归：多桶隔离 (codex vs premium)、跨重置 4s 同百分比样本保留、有效采样时长斜率 vs 空等、100% 已用尽、设计门槛 (≥8步 & Δ≥5%)、重置与断档断线及峰值保留
  * 2) 口径与持久化回归：last_usage_includes_reasoning (true/false/null)、仅累计值差值 (100->180=180) 与重置、未知模型 unpriced 不伪造金额、只读目录写盘失败时内存态零污染
- * 3) 会话与速率回归：增量字节偏移追尾与截断重建、单 threadId 多份 rollout 合并、同名聊天歧义拦截、未知来源归类、流式区间裁剪合并与按步测量来源
+ * 3) 会话与速率回归：增量追尾和读取失败恢复、分段与派生会话、标题刷新、按时间计轮和请求平均速率
  * 4) 前端交互回归：保留 CSS 新草稿，价格页只读显示官网美元单价
  * 5) CDP 与协议回归：Runtime.evaluate 抛异常判为未挂载并退避重试恢复、隔离执行世界 contextId 校验拦截非受信上下文、stop() 触发清理钩子、RFC6455 分片消息与穿插 Ping 重组
  * 6) 安装与运维回归：Exec=env 前缀参数注入位置、大小写 NO_PROXY 合并、自定义端口贯通、拼错 --keep-setting 中止防误删、PID cmdline 防误杀、用户手工编辑 .desktop 原位解包保留
@@ -24,16 +24,17 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
-import { checkNodeVersion, resolvePaths } from '../lib/paths.mjs';
+import { APP_VERSION, checkNodeVersion, hashAccountSeed, resolvePaths } from '../lib/paths.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
 import { createPricingStore } from '../lib/pricing.mjs';
-import { classifyReasoningSemantics, classifySource, createSessionIndex } from '../lib/session-index.mjs';
-import { createSpeedTracker, sumMergedClippedSpans } from '../lib/speed-tracker.mjs';
+import { classifyReasoningSemantics, classifySource, countOutputTokens, createSessionIndex } from '../lib/session-index.mjs';
+import { createSpeedTracker } from '../lib/speed-tracker.mjs';
 import {
   buildSegmentedCurve,
   createQuotaTracker,
@@ -90,9 +91,9 @@ async function runStaticChecks() {
     execFileSync('sh', ['-n', sh], { stdio: 'pipe' });
   }
 
-  const injectedJs = buildInjectedClientScript({ apiBase: 'http://127.0.0.1:19231', version: '0.1.0' });
+  const injectedJs = buildInjectedClientScript({ apiBase: 'http://127.0.0.1:19231', version: APP_VERSION });
   new Function(injectedJs);
-  const standaloneHtml = buildStandalonePageHtml({ apiBase: '', version: '0.1.0', authToken: 'tok_test' });
+  const standaloneHtml = buildStandalonePageHtml({ apiBase: '', version: APP_VERSION, authToken: 'tok_test' });
   const m = standaloneHtml.match(/<script>([\s\S]*)<\/script>/);
   assert.ok(m && m[1], 'Standalone script tag missing');
   new Function(m[1]);
@@ -105,9 +106,17 @@ async function runSuite1Quota() {
   console.log('[1/6] 回归组 1：多额度桶隔离、跨重置去重、真实样本斜率、门槛与分段极值曲线...');
   const tmp = mkdtempSync(join(tmpdir(), 'ctt-s1-'));
   try {
+    const accountId = 'quota-fixture-account';
+    const accountKey = hashAccountSeed(accountId);
     const makeQuota = (sub) => {
       const p = resolvePaths({ HOME: tmp, CODEX_HOME: join(tmp, '.codex'), CODEX_TOKENTOOLS_DIR: join(tmp, '.cfg-' + sub) });
-      return createQuotaTracker(p, createPricingStore(p));
+      mkdirSync(dirname(p.authFile), { recursive: true });
+      writeFileSync(p.authFile, JSON.stringify({ account_id: accountId }));
+      const tracker = createQuotaTracker(p, createPricingStore(p));
+      return { buildQuotaReport: (snapshot, nowMs) => tracker.buildQuotaReport({
+        requests: snapshot.requests.map((request) => ({ ...request, accountKey })),
+        rateLimits: snapshot.rateLimits.map((sample) => ({ ...sample, accountKey }))
+      }, nowMs) };
     };
     const now = 1_750_000_000_000;
 
@@ -167,6 +176,18 @@ async function runSuite1Quota() {
     assert.equal(repIdleGap.primary.forecast.currentWindowSampleSpanMinutes, 1);
     assert.equal(repIdleGap.primary.forecast.burnRatePctPerHour, null, 'Idle time after last sample must not count toward span');
 
+    const ofWindow = (minutesAgo, usedPercent) => ({
+      tsMs: now - minutesAgo * 60_000,
+      limitId: 'codex',
+      primary: { usedPercent, resetsAtMs: now + 4 * 3600_000, windowMinutes: 300 }
+    });
+    const burst = makeQuota('1c-burst').buildQuotaReport({ requests: [], rateLimits: [ofWindow(11, 0), ofWindow(1, 11)] }, now);
+    assert.equal(burst.primary.forecast.exhaustionStatus, 'insufficient_span');
+    const sustained = makeQuota('1c-sustained').buildQuotaReport({
+      requests: [], rateLimits: [ofWindow(90, 0), ofWindow(45, 12), ofWindow(1, 24)]
+    }, now);
+    assert.ok(sustained.primary.forecast.burnRatePctPerHour > 0, 'Sustained samples still give a projection');
+
     // 1D: 已用 100% 时即使斜率低也必须优先判为 exhausted（已用尽），绝不能提示余量够用
     const repExhausted = makeQuota('1d').buildQuotaReport({
       requests: [],
@@ -223,7 +244,12 @@ async function runSuite1Quota() {
     ];
     const segs = buildSegmentedCurve(segSamples, 'primary', now);
     assert.equal(segs.length, 2, 'Curve must break across reset boundary without splintering on same-window jitter');
-    assert.equal(segs[0][2].pct, 61, 'Same-window subagent dip (61 -> 58) must be monotonically smoothed');
+    assert.equal(segs[0][2].pct, 58, 'The chart inspector must retain the observed value');
+    assert.equal(segs[0][2].plotPct, 61, 'The short same-window dip may be smoothed only on the curve');
+    const unknownReset = buildSegmentedCurve([
+      { tsMs: now - 3000, primary: { usedPercent: 5 } }, { tsMs: now - 1000, primary: { usedPercent: 0 } }
+    ], 'primary', now);
+    assert.deepEqual(unknownReset[0].map((p) => p.plotPct ?? p.pct), [5, 0]);
 
     const denseWithSpike = Array.from({ length: 120 }, (_, i) => ({
       tsMs: now - (120 - i) * 60_000,
@@ -232,6 +258,44 @@ async function runSuite1Quota() {
     }));
     const down = downsamplePreservingExtrema(denseWithSpike, 20);
     assert.ok(down.some((p) => p.pct === 97.5), 'Peak-preserving downsampler must retain 97.5% spike');
+
+    const accountPaths = resolvePaths({ HOME: tmp, CODEX_HOME: join(tmp, '.codex-accounts'), CODEX_TOKENTOOLS_DIR: join(tmp, '.cfg-accounts') });
+    const switchAccount = (id) => writeFileSync(accountPaths.authFile, JSON.stringify({ account_id: id }));
+    mkdirSync(dirname(accountPaths.authFile), { recursive: true });
+    mkdirSync(accountPaths.configDir, { recursive: true });
+    const realNow = Date.now();
+    const idA = 'quota-account-a';
+    const idB = 'quota-account-b';
+    const keyA = hashAccountSeed(idA);
+    const keyB = hashAccountSeed(idB);
+    const accountSample = (key, minutesAgo, usedPercent) => ({
+      accountKey: key,
+      tsMs: realNow - minutesAgo * 60_000,
+      limitId: 'codex',
+      primary: { usedPercent, resetsAtMs: realNow + 3600_000, windowMinutes: 300 }
+    });
+    writeFileSync(accountPaths.quotaHistoryFile, JSON.stringify(accountSample(keyB, 0, 99)) + '\n');
+    let resolveQuota;
+    const tracker = createQuotaTracker(accountPaths, createPricingStore(accountPaths), {
+      queryLive: () => new Promise((resolve) => { resolveQuota = resolve; })
+    });
+    const accountData = {
+      rateLimits: [accountSample(keyA, 2, 54), accountSample(keyB, 20, 10), accountSample(keyB, 1, 30), accountSample('default', 0, 98)],
+      requests: tenStepReqs.map((request, i) => ({ ...request, tsMs: realNow - (15 - i) * 60_000, accountKey: keyA }))
+    };
+    switchAccount(idA);
+    const liveA = tracker.refreshLive({ force: true });
+    resolveQuota({ ok: true, tsMs: realNow, accountKey: keyA, samples: [accountSample(keyA, 0, 75)] });
+    assert.equal((await liveA).ok, true);
+    assert.equal(tracker.buildQuotaReport(accountData, realNow).primary.usedPercent, 75);
+    const delayedA = tracker.refreshLive({ force: true });
+    switchAccount(idB);
+    const reportB = tracker.buildQuotaReport(accountData, realNow);
+    assert.equal(reportB.accountKey, keyB);
+    assert.equal(reportB.primary.usedPercent, 30, 'Previous account, unverified history and unassigned samples must stay isolated');
+    assert.equal(reportB.primary.forecast.confidence, 'insufficient', 'Other accounts cannot contribute forecast steps');
+    resolveQuota({ ok: true, tsMs: realNow, accountKey: keyA, samples: [accountSample(keyA, 0, 85)] });
+    assert.equal((await delayedA).reason, 'account_changed', 'An in-flight result must not cross an account switch');
 
     logPass('多额度桶隔离、4s 跨重置保留、有效样本斜率、100% 耗尽、8步门槛与断线峰值曲线全部通过');
   } finally {
@@ -312,18 +376,10 @@ async function runSuite2TokensPricingPersistence() {
 }
 
 async function runSuite3SessionsAndSpeed() {
-  console.log('[3/6] 回归组 3：字节偏移追尾、分段 rollout 合并、同名聊天唯一性校验与流式区间裁剪...');
+  console.log('[3/6] 回归组 3：字节偏移追尾、分段与派生会话、提问轮数和请求平均速率...');
   assert.equal(classifySource('', ''), 'unknown');
   assert.equal(classifySource('SomeThirdPartyAgent', 'custom'), 'unknown');
   assert.equal(classifySource('Codex Desktop', 'vscode'), 'desktop');
-
-  // 区间裁剪与重叠合并：[900,1500] 与 [1200,1800] 在窗口 [1000,1700] 内的并集应精确为 700ms
-  const mergedMs = sumMergedClippedSpans(
-    [{ startMs: 900, endMs: 1500 }, { startMs: 1200, endMs: 1800 }],
-    1000,
-    1700
-  );
-  assert.equal(mergedMs, 700);
 
   const tmp = mkdtempSync(join(tmpdir(), 'ctt-s3-'));
   try {
@@ -373,7 +429,7 @@ async function runSuite3SessionsAndSpeed() {
     assert.equal(updatedTh.latestContext.contextUsed, 31000);
 
     const sp = await speed.measureThread(updatedTh);
-    assert.equal(sp.method, 'rollout_ts');
+    assert.equal(sp.method, 'none', 'Steps without a request boundary are unavailable');
 
     // 工具返回可能夹在同一次调用的用量记录和 token_count 之间。
     const firstUsage = { input_tokens: 100, output_tokens: 60, total_tokens: 160 };
@@ -408,11 +464,196 @@ async function runSuite3SessionsAndSpeed() {
     assert.equal(finishedStep.generationEndMs, Date.parse('2026-12-09T02:10:04Z'));
     assert.equal(finishedStep.durationMs, 4000);
     assert.equal(finishedStep.ttftMs, 1000);
-    assert.equal(finishedStep.fallbackTps, 20);
     assert.equal(nextStep.stepStartMs, Date.parse('2026-12-09T02:10:04.001Z'), 'Next call starts at the tool result');
     assert.equal(nextStep.ttftMs, 999);
     const timedSpeed = await speed.measureThread(timedThread);
-    assert.deepEqual(timedSpeed.history.map((step) => step.tps), [20, 20]);
+    assert.deepEqual(timedSpeed.history.map((step) => step.tps), [15, 13.3]);
+
+    const sample = await speed.measureThread({
+      threadId: 'sample-throughput',
+      recentSteps: [{ output: 323, durationMs: 10638 }, { output: 90, durationMs: 100 }, { output: 23, durationMs: 0 }]
+    });
+    assert.deepEqual(sample.history.map((step) => [step.tps, step.method]), [[30.4, 'request_average'], [900, 'request_average'], [0, 'none']]);
+    const weighted = index.buildOverview({ range: 'all', nowMs: Date.parse('2026-12-09T02:20:00Z') });
+    assert.equal(weighted.totals.avgTps, 14.3, 'Only measured requests contribute tokens and total time');
+
+    const compactionTimingLog = join(sessDir, 'rollout-compaction-timing.jsonl');
+    const makeUsage = (input, output) => ({ input_tokens: input, output_tokens: output, total_tokens: input + output });
+    const emit = (time, type, payload) => JSON.stringify({ timestamp: `2026-12-09T02:16:${time}Z`, type, payload }) + '\n';
+    const count = (time, usage, total) => emit(time, 'event_msg', {
+      type: 'token_count', info: { last_token_usage: usage, total_token_usage: total }
+    });
+    const compactionOne = makeUsage(448702, 3361);
+    const compactionTwo = makeUsage(200000, 1000);
+    const stepOne = makeUsage(290813, 410);
+    const stepTwo = makeUsage(1000, 50);
+    const stepThree = makeUsage(500, 60);
+    writeFileSync(compactionTimingLog, [
+      emit('00', 'session_meta', { id: 'tid-compaction-timing' }),
+      // 压缩一（回合开始前）：token_usage_record 的线程累计包含压缩用量，token_count 的累计不含
+      emit('01', 'token_usage_record', { response_id: 'compaction-1', usage: compactionOne, thread_token_usage: compactionOne }),
+      emit('01.010', 'compacted', { replacement_history: ['x'.repeat(280 * 1024)], compaction_response_id: 'compaction-1' }),
+      emit('01.011', 'compacted', { compaction_response_id: 'compaction-1' }),
+      count('01.020', makeUsage(0, 0), makeUsage(0, 0)),
+      emit('02', 'event_msg', { type: 'task_started', turn_id: 'turn-1' }),
+      emit('10.930', 'response_item', { type: 'custom_tool_call' }),
+      emit('11.174', 'token_usage_record', { response_id: 'req-1', usage: stepOne, thread_token_usage: makeUsage(739515, 3771) }),
+      count('11.947', stepOne, makeUsage(290813, 410)),
+      // 请求二前没有任何显式边界（无用户消息/工具返回），只能以上一步结束时刻兜底
+      emit('12.000', 'response_item', { type: 'reasoning' }),
+      emit('19.000', 'token_usage_record', { response_id: 'req-2', usage: stepTwo, thread_token_usage: makeUsage(740515, 3821) }),
+      count('19.010', stepTwo, makeUsage(291813, 460)),
+      // 压缩二发生在回合中间，紧随其后是全 0 用量的 token_count
+      emit('20.000', 'token_usage_record', { response_id: 'compaction-2', usage: compactionTwo, thread_token_usage: makeUsage(940515, 4821) }),
+      emit('20.010', 'compacted', { compaction_response_id: 'compaction-2', window_id: 'window-2' }),
+      count('20.020', makeUsage(0, 0), makeUsage(0, 0)),
+      emit('21.500', 'response_item', { type: 'reasoning' }),
+      emit('28.000', 'token_usage_record', { response_id: 'req-3', usage: stepThree, thread_token_usage: makeUsage(941015, 4881) }),
+      count('28.010', stepThree, makeUsage(292313, 520)),
+      // 无法用已确认压缩量解释的累计偏差：不得伪造耗时
+      emit('29.000', 'token_usage_record', { response_id: 'req-4', usage: makeUsage(1000, 10), thread_token_usage: makeUsage(999999, 9999) }),
+      count('29.010', makeUsage(1000, 10), makeUsage(293313, 530))
+    ].join(''));
+    await index.scan({ force: true });
+    const compactedThread = index.resolveActiveThread({ threadId: 'tid-compaction-timing' });
+    assert.equal(compactedThread.compactions, 2, 'Duplicate compaction rows dedupe by response id; two distinct compactions count twice');
+    const compactionSteps = compactedThread.recentSteps;
+    assert.equal(compactionSteps[0].stepStartMs, Date.parse('2026-12-09T02:16:02.000Z'));
+    assert.equal(compactionSteps[0].durationMs, 9174, 'Confirmed compaction offset must recover post-compaction request timing');
+    assert.equal(compactionSteps[0].ttftMs, 8930);
+    assert.equal(compactionSteps[1].stepStartMs, Date.parse('2026-12-09T02:16:11.174Z'), 'A step without an explicit boundary must start at the previous step end');
+    assert.equal(compactionSteps[1].durationMs, 7826, 'Fallback boundary must keep same-turn consecutive requests measurable');
+    assert.equal(compactionSteps[1].ttftMs, 826);
+    assert.equal(compactionSteps[2].stepStartMs, Date.parse('2026-12-09T02:16:20.010Z'), 'Mid-turn compaction must reset the step boundary');
+    assert.equal(compactionSteps[2].durationMs, 7990, 'Compaction time must not be charged to the following request');
+    assert.equal(compactionSteps[2].ttftMs, 1490);
+    assert.equal(compactionSteps[3].durationMs, 0, 'Unexplained cumulative mismatch must not fabricate a duration');
+    assert.equal(compactionSteps[3].stepStartMs, Date.parse('2026-12-09T02:16:28.000Z'));
+    assert.equal(countOutputTokens({ output: 100, reasoning: 40, reasoningMode: 'separate_additive' }), 140);
+    assert.equal(countOutputTokens({ output: 100, reasoning: 40, reasoningMode: 'included_in_output' }), 100);
+    const compactedSpeed = await speed.measureThread(compactedThread);
+    assert.equal(compactedSpeed.method, 'none');
+    assert.equal(compactedSpeed.lastMeasured.tps, 7.5);
+    const deepSteps = [
+      { output: 100, durationMs: 2000 },
+      ...Array.from({ length: 13 }, () => ({ output: 50, durationMs: 0 }))
+    ];
+    const deepSpeed = await speed.measureThread({ threadId: 'deep-window', recentSteps: deepSteps });
+    assert.equal(deepSpeed.method, 'none');
+    assert.equal(deepSpeed.history.length, 12);
+    assert.equal(deepSpeed.lastMeasured?.tps, 50, 'Last measured value must be found beyond the 12-step chart window');
+
+    // 迟到的旧用量记录不得覆盖已确认的下一步起点（工具返回 05.0 → 下一请求 12.9 = 7.9s）
+    const lateBoundaryLog = join(sessDir, 'rollout-late-boundary.jsonl');
+    const lateAt = (time, type, payload) => JSON.stringify({ timestamp: `2026-12-09T02:21:${time}Z`, type, payload }) + '\n';
+    writeFileSync(lateBoundaryLog, [
+      lateAt('00', 'session_meta', { id: 'tid-late-boundary' }),
+      lateAt('00.500', 'event_msg', { type: 'task_started', turn_id: 'late-turn' }),
+      lateAt('04.000', 'token_usage_record', { response_id: 'late-1', usage: makeUsage(1000, 100), thread_token_usage: makeUsage(1000, 100) }),
+      lateAt('05.000', 'response_item', { type: 'custom_tool_call_output' }),
+      // 旧请求的 token_count 迟到（09.9 才写出）且用量对不上，不能把 05.0 的工具返回起点改成 09.9
+      lateAt('09.900', 'event_msg', { type: 'token_count', info: { last_token_usage: makeUsage(960, 90), total_token_usage: makeUsage(1960, 190) } }),
+      lateAt('12.900', 'token_usage_record', { response_id: 'late-2', usage: makeUsage(500, 60), thread_token_usage: makeUsage(1500, 160) }),
+      lateAt('12.910', 'event_msg', { type: 'token_count', info: { last_token_usage: makeUsage(500, 60), total_token_usage: makeUsage(1500, 160) } })
+    ].join(''));
+    await index.scan({ force: true });
+    const lateThread = index.resolveActiveThread({ threadId: 'tid-late-boundary' });
+    const lateStep = lateThread.recentSteps.at(-1);
+    assert.equal(lateStep.stepStartMs, Date.parse('2026-12-09T02:21:05.000Z'), 'Late usage record must not overwrite a confirmed tool-return start');
+    assert.equal(lateStep.durationMs, 7900, 'Rate must stay based on the tool-return boundary (12.9s - 5.0s)');
+
+    // 旧格式日志没有 task_started：用户消息切回合后，不能把上一条请求结束后的空闲算进新请求
+    const oldTurnLog = join(sessDir, 'rollout-old-turn.jsonl');
+    const oldAt = (time, type, payload) => JSON.stringify({ timestamp: `2026-12-09T02:${time}Z`, type, payload }) + '\n';
+    writeFileSync(oldTurnLog, [
+      oldAt('22:00.000', 'session_meta', { id: 'tid-old-turn' }),
+      oldAt('22:01.000', 'token_usage_record', { response_id: 'old-1', usage: makeUsage(400, 40), thread_token_usage: makeUsage(400, 40) }),
+      oldAt('22:01.010', 'event_msg', { type: 'token_count', info: { last_token_usage: makeUsage(400, 40), total_token_usage: makeUsage(400, 40) } }),
+      oldAt('23:30.000', 'response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '下一个问题' }] }),
+      oldAt('23:40.000', 'token_usage_record', { response_id: 'old-2', usage: makeUsage(300, 30), thread_token_usage: makeUsage(700, 70) }),
+      oldAt('23:40.010', 'event_msg', { type: 'token_count', info: { last_token_usage: makeUsage(300, 30), total_token_usage: makeUsage(700, 70) } })
+    ].join(''));
+    await index.scan({ force: true });
+    const oldTurnThread = index.resolveActiveThread({ threadId: 'tid-old-turn' });
+    const oldTurnStep = oldTurnThread.recentSteps.at(-1);
+    assert.equal(oldTurnStep.stepStartMs, Date.parse('2026-12-09T02:23:30.000Z'), 'Old-format user message must open a new turn instead of reusing the previous fallback');
+    assert.equal(oldTurnStep.durationMs, 10000, 'Cross-turn idle time must not be charged to the new request');
+
+    const parentLog = join(sessDir, 'rollout-parent.jsonl');
+    const childLog = join(sessDir, 'rollout-child.jsonl');
+    const row = (date, type, payload) => JSON.stringify({ timestamp: date, type, payload }) + '\n';
+    const user = (date, id, turnId) => row(date, 'event_msg', {
+      type: 'item_completed', thread_id: id, turn_id: turnId, item: { type: 'UserMessage', id: turnId }
+    });
+    const usage = (date, input) => row(date, 'event_msg', {
+      type: 'token_count', info: { last_token_usage: { input_tokens: input, output_tokens: 20 } }
+    });
+    writeFileSync(parentLog,
+      row('2026-12-08T01:00:00Z', 'session_meta', { id: 'parent', originator: 'Codex Desktop', creator_account_id: 'parent-account' }) +
+      user('2026-12-08T01:01:00Z', 'parent', 'yesterday') +
+      row('2026-12-09T02:17:00Z', 'event_msg', { type: 'task_started', turn_id: 'today' }) +
+      row('2026-12-09T02:17:00.100Z', 'response_item', { type: 'message', role: 'user', content: [{ text: '# AGENTS.md instructions\nFixture' }] }) +
+      row('2026-12-09T02:17:01Z', 'response_item', { type: 'message', role: 'user', content: [{ text: 'Fixture user request' }] }) +
+      user('2026-12-09T02:17:03Z', 'parent', 'today') +
+      user('2026-12-09T02:17:04Z', 'parent', 'today') +
+      '{"type":"event_msg","payload":{"type":"token_count",\n' + usage('2026-12-09T02:17:05Z', 123));
+    writeFileSync(childLog, row('2026-12-09T02:18:00Z', 'session_meta', {
+      id: 'child', originator: 'Codex Desktop', creator_account_id: 'child-account', source: { subagent: { thread_spawn: { parent_thread_id: 'parent' } } }
+    }) + row('2026-12-09T02:18:00.001Z', 'session_meta', { id: 'parent', source: 'vscode', creator_account_id: 'parent-account' }) +
+      user('2026-12-09T02:18:00.100Z', 'parent', 'today') + usage('2026-12-09T02:18:04Z', 345));
+    const forked = await index.scan({ force: true });
+    const parent = forked.threads.get('parent');
+    const child = forked.threads.get('child');
+    assert.equal(parent.isSubagent, false);
+    assert.equal(child.parentThreadId, 'parent');
+    assert.equal(parent.latestContext.contextUsed, 123);
+    assert.equal(child.latestContext.contextUsed, 345);
+    assert.equal(child.requests[0].accountKey, hashAccountSeed('child-account'));
+    assert.equal(child.userTurns, 0);
+    assert.equal(parent.userTurns, 2);
+    assert.equal(index.buildOverview({ range: '5h', nowMs: Date.parse('2026-12-09T02:20:00Z') }).totals.userTurns, 1);
+    assert.equal(forked.coverage.droppedLines, 1);
+    assert.equal(forked.threads.get('tid-tool-timing'), timedThread, 'An unchanged thread must retain its existing index');
+
+    const writeTitle = (title) => execFileSync('python3', ['-c', [
+      'import sqlite3, sys',
+      'db = sqlite3.connect(sys.argv[1])',
+      'db.execute("CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, title TEXT, name TEXT, cwd TEXT, model TEXT, updated_at INTEGER)")',
+      'db.execute("INSERT OR REPLACE INTO threads VALUES (?, ?, ?, ?, ?, ?)", ("parent", sys.argv[2], "", "", "", 1))',
+      'db.commit()'
+    ].join('\n'), paths.stateDbFile, title]);
+    writeTitle('原会话名');
+    await index.scan({ force: true });
+    assert.equal(index.resolveActiveThread({ threadId: 'parent' }).title, '原会话名');
+    writeTitle('新会话名');
+    await index.scan({ force: true });
+    assert.equal(index.resolveActiveThread({ title: '新会话名', strict: true }).threadId, 'parent');
+
+    const resumable = join(sessDir, 'rollout-resumable.jsonl');
+    writeFileSync(resumable, row('2026-12-09T02:19:00Z', 'session_meta', { id: 'resumable' }) +
+      usage('2026-12-09T02:19:01Z', 101) + row('2026-12-09T02:19:02Z', 'unrelated', { pad: 'x'.repeat(300 * 1024) }) +
+      usage('2026-12-09T02:19:03Z', 202));
+    const offsets = [];
+    const readIndex = createSessionIndex(paths, pricing, {
+      openRolloutFile: async (path, mode) => {
+        const handle = await open(path, mode);
+        if (path !== resumable) return handle;
+        return {
+          stat: () => handle.stat(), close: () => handle.close(),
+          read(buffer, offset, length, position) {
+            offsets.push(position);
+            if (offsets.length === 2) throw Object.assign(new Error('Synthetic read failure'), { code: 'EIO' });
+            return handle.read(buffer, offset, length, position);
+          }
+        };
+      }
+    });
+    const interrupted = await readIndex.scan({ force: true });
+    assert.equal(interrupted.threads.get('resumable').requests.length, 1);
+    assert.equal(interrupted.coverage.lastReadError, 'EIO');
+    const resumed = await readIndex.scan({ force: true });
+    assert.equal(resumed.threads.get('resumable').requests.length, 2);
+    assert.equal(offsets[1], offsets[2], 'Read must resume at the last committed byte offset');
 
     // 两个同名聊天在无 UUID 严格模式下必须返回 ambiguous 而非任选其一
     const snap = index.getSnapshot();
@@ -432,7 +673,7 @@ async function runSuite3SessionsAndSpeed() {
     assert.equal(blank.thread, null);
     assert.equal(blank.matchStatus, 'blank');
 
-    logPass('字节偏移半行/增量追尾、分段 rollout 合并、同名聊天防串台及区间裁剪全部通过');
+    logPass('增量追尾与读取恢复、会话归属、标题刷新、提问轮数和请求平均速率全部通过');
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -440,7 +681,7 @@ async function runSuite3SessionsAndSpeed() {
 
 async function runSuite4UiDraftVersioning() {
   console.log('[4/6] 回归组 4：CSS 草稿保护与只读官网价目表...');
-  const js = buildInjectedClientScript({ apiBase: 'http://127.0.0.1:19231', version: '0.1.0' });
+  const js = buildInjectedClientScript({ apiBase: 'http://127.0.0.1:19231', version: APP_VERSION });
   assert.ok(js.includes('ui.cssDraftVer === submitVer'), 'CSS draft version guard missing');
   assert.ok(!js.includes('/api/pricing'), 'Read-only pricing UI must not send pricing updates');
 
@@ -467,6 +708,7 @@ async function runSuite4UiDraftVersioning() {
     runInNewContext(js.slice(renderStart, renderEnd) + '\nrenderPricingTab();', {
       ui: { state: { pricing: { models }, settings: { currency: 'CNY', fxRate: 7.25 } } },
       esc: String,
+      updateHtml: (el, html) => { el.innerHTML = html; },
       $: (selector) => {
         assert.equal(selector, '#ctt-panel-pricing');
         return panel;
@@ -563,8 +805,12 @@ async function runSuite5CdpAndWs() {
   let isolationAttempt = 0;
   const bridgeBindings = [];
   let cleanupCalled = false;
+  let bindingsRemoved = 0;
   let apiCalledCount = 0;
   let lastMockWs = null;
+  let failDiscovery = false;
+  let resolveOldCall;
+  let oldReplyCount = 0;
 
   const mockOpenWs = () => {
     const handlers = { open: [], message: [], close: [], error: [] };
@@ -584,11 +830,15 @@ async function runSuite5CdpAndWs() {
         } else if (msg.method === 'Runtime.addBinding') {
           bridgeBindings.push(msg.params);
           queueMicrotask(() => ws.emit('message', { data: JSON.stringify({ id: msg.id, result: {} }) }));
+        } else if (msg.method === 'Runtime.removeBinding') {
+          bindingsRemoved += 1;
+          queueMicrotask(() => ws.emit('message', { data: JSON.stringify({ id: msg.id, result: {} }) }));
         } else if (msg.method === 'Runtime.evaluate') {
           if (String(msg.params?.expression || '').includes('__codexTokenToolsCleanup')) {
             cleanupCalled = msg.params?.contextId === 77;
             queueMicrotask(() => ws.emit('message', { data: JSON.stringify({ id: msg.id, result: { result: { value: true } } }) }));
           } else if (String(msg.params?.expression || '').includes('__cttBridgeResolve')) {
+            if (msg.params.expression.includes('oldReplyMarker')) oldReplyCount += 1;
             queueMicrotask(() => ws.emit('message', { data: JSON.stringify({ id: msg.id, result: {} }) }));
           } else {
             attempt += 1;
@@ -620,9 +870,16 @@ async function runSuite5CdpAndWs() {
     paths: { cdpHost: '127.0.0.1', cdpPort: 19229, httpHost: '127.0.0.1', httpPort: 19231 },
     authToken: 'secret',
     getInjectedScript: () => '(() => ({ ok: true, mounted: true }))()',
-    fetchTargetsFn: async () => [{ id: 'T1', type: 'page', url: detachedUrl, webSocketDebuggerUrl: 'ws://127.0.0.1/t1' }],
+    fetchTargetsFn: async () => {
+      if (failDiscovery) throw Object.assign(new Error('CDP discovery unavailable'), { code: 'ECONNREFUSED' });
+      return [{ id: 'T1', type: 'page', url: detachedUrl, webSocketDebuggerUrl: 'ws://127.0.0.1/t1' }];
+    },
     openWsFn: mockOpenWs,
-    invokeApiFn: async () => { apiCalledCount += 1; return { ok: true }; }
+    invokeApiFn: async (_host, _port, _token, _method, path) => {
+      apiCalledCount += 1;
+      if (path.endsWith('?state=slow')) return new Promise((resolve) => { resolveOldCall = resolve; });
+      return { ok: true };
+    }
   });
 
   await cdp.scanTargets();
@@ -666,6 +923,33 @@ async function runSuite5CdpAndWs() {
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(apiCalledCount, 1);
 
+  failDiscovery = true;
+  await cdp.scanTargets();
+  assert.equal(cdp.getStatus().lastError, 'ECONNREFUSED');
+  assert.equal(cdp.getStatus().hudMounted, 1, 'Temporary discovery errors must leave working HUD sessions attached');
+  failDiscovery = false;
+
+  lastMockWs.emit('message', { data: JSON.stringify({
+    method: 'Runtime.bindingCalled',
+    params: { name: '__cttBridgeSend', executionContextId: 77, payload: JSON.stringify({ reqId: 'old', method: 'GET', path: '/api/telemetry?state=slow' }) }
+  }) });
+  lastMockWs.emit('message', { data: JSON.stringify({ method: 'Page.frameNavigated', params: { frame: { id: 'F_MAIN', url: detachedUrl } } }) });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(cdp.getStatus().hudMounted, 1, 'Re-mount must work when CDP reuses the same context ID');
+  assert.ok(bindingsRemoved >= 2);
+  resolveOldCall({ oldReplyMarker: true });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(oldReplyCount, 0, 'A late reply from the prior mount must not target the reused context');
+
+  const closed = lastMockWs;
+  closed.emit('close', {});
+  await cdp.scanTargets();
+  assert.equal(lastMockWs, closed, 'Normal socket closure must enter the same backoff as other failures');
+  assert.equal(cdp.getStatus().pendingRetries, 1);
+  await cdp.scanTargets({ forceRetry: true });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(cdp.getStatus().hudMounted, 1);
+
   await cdp.stop();
   assert.equal(cleanupCalled, true, 'stop() must invoke __codexTokenToolsCleanup in isolated world');
 
@@ -689,6 +973,42 @@ async function runSuite6InstallerLifecycle() {
   const injExisting = injectCdpArgsAfterBinary(['/usr/bin/chatgpt', '--remote-debugging-port=19888', '%U'], 19229);
   assert.equal(injExisting.effectiveCdpPort, 19888);
   assert.equal(injExisting.argv.filter((x) => x.includes('remote-debugging-port')).length, 1);
+
+  // 6A2: 致命异常必须同步留痕，并保留 Node 默认的非零退出（不得吞掉异常假装健康）
+  const crashDir = mkdtempSync(join(tmpdir(), 'ctt-crash-'));
+  const crashModule = pathToFileURL(join(ROOT, 'lib/crash-log.mjs')).href;
+  const runCrashCase = async (name, triggerLine) => {
+    const logFile = join(crashDir, `${name}.log`);
+    const code = [
+      `import { installCrashMonitor } from ${JSON.stringify(crashModule)};`,
+      `installCrashMonitor(${JSON.stringify(logFile)});`,
+      triggerLine,
+      'setTimeout(() => { console.log("survived"); }, 200);'
+    ].join('\n');
+    const run = await new Promise((resolveCrash) => {
+      const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (chunk) => { out += chunk; });
+      child.stderr.on('data', (chunk) => { err += chunk; });
+      child.on('close', (exitCode, signal) => resolveCrash({ exitCode, signal, out, err }));
+    });
+    const logged = existsSync(logFile) ? readFileSync(logFile, 'utf8') : '';
+    return { ...run, logged };
+  };
+  try {
+    const rejectionRun = await runCrashCase('rejection', "Promise.reject(new Error('boom-rejection'));");
+    assert.notEqual(rejectionRun.exitCode, 0, 'Unhandled rejection must keep the default non-zero exit');
+    assert.ok(!rejectionRun.out.includes('survived'), 'Process must not keep running after an unhandled rejection');
+    assert.match(rejectionRun.logged, /unhandledRejection: Error: boom-rejection/, 'Unhandled rejection must be logged synchronously');
+
+    const exceptionRun = await runCrashCase('exception', "setTimeout(() => { throw new Error('boom-throw'); }, 10);");
+    assert.notEqual(exceptionRun.exitCode, 0, 'Uncaught exception must keep the default non-zero exit');
+    assert.ok(!exceptionRun.out.includes('survived'), 'Process must not keep running after an uncaught exception');
+    assert.match(exceptionRun.logged, /uncaughtException: Error: boom-throw/, 'Uncaught exception must be logged synchronously');
+  } finally {
+    rmSync(crashDir, { recursive: true, force: true });
+  }
 
   // 6B: PID 重用保护 — 把当前测试进程 PID 写入 daemon.pid，stopVerifiedDaemon 必须识别出不是 codex-tokentoolsd 并拒绝发信号
   const fakeHome = mkdtempSync(join(tmpdir(), 'ctt-s6-'));

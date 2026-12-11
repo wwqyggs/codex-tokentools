@@ -1,6 +1,6 @@
 {
   "name": "codex-tokentools",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-intrusion Linux telemetry HUD, usage overview, multi-bucket quota forecast, and pricing panel for Codex Desktop.",
   "type": "module",
   "license": "MIT",
@@ -22,6 +22,7 @@
   "scripts": {
     "start": "node ./bin/codex-tokentoolsd.mjs",
     "check": "node ./scripts/verify.mjs",
+    "check:browser": "node ./scripts/verify-browser.mjs",
     "test": "node ./scripts/verify.mjs"
   }
 }

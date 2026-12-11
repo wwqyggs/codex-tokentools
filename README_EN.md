@@ -12,8 +12,8 @@
 
 - **Responsive Composer Bottom HUD (enabled by default)**
   - **Context Occupancy vs. Last-Step Breakdown**: Shows live `used / context_window (%)` and cache hit ratio; hover popover separates current window occupancy from last-request token breakdown, respects `last_usage_includes_reasoning` (`true` / `false` / unknown), and merges multi-file rollout segments per conversation.
-  - **Interval-Merged Output Speed (TPS) & Activity States**: Clips and merges overlapping stream spans from `logs_*.sqlite` to exclude tool wait time, distinguishes `streaming / waiting_tool / running / idle`, and only labels `TTFT` as first-visible-token when an assistant message span is captured.
-  - **Explicit Used-Quota Pill**: Dynamically reflects actual window durations (e.g. `5h Used` / `7d Used`) and tracks expiry client-side even while offline.
+  - **Request Throughput and Activity**. Shows output tokens divided by elapsed time for the latest completed model request; when that step has no timing, the last measured value is kept and labelled `Previous`, and `—` appears only when no recent step is measurable. SQLite output events indicate streaming activity, and first-response latency is estimated from local events.
+  - **Remaining Quota**. Shows the actual window durations, such as `5h Remaining` and `7d Remaining`, and tracks resets in the client.
 - **Three-Layer Never-Lost Access**
   - **Dynamic left-rail `TT` button**, **`Alt+Shift+T` hotkey** (with modal focus trap and focus restoration), and **same-origin local web fallback** (`http://127.0.0.1:19231` or `http://localhost:19231`).
 - **4-Tab Embedded Panel**
@@ -42,11 +42,16 @@ sh ./install.sh
 
 Atomic staging installer preserves `Exec=env ...` prefixes, proxy flags, uppercase/lowercase `NO_PROXY`/`no_proxy`, placeholders (`%U`), and `[Desktop Action]` entries, rolling back automatically on error.
 
+v0.2.0 rebuilds quota history from logs with a confirmed account. If legacy history lacks account attribution, use the live refresh button in the Quota tab to collect a new sample.
+
 Run the full syntax and regression suite anytime:
 
 ```bash
 npm run check
+npm run check:browser
 ```
+
+The check auto-detects Chrome, Chromium or Firefox; set `CTT_TEST_BROWSER=/path/to/browser` to override.
 
 Uninstall safely (`--keep-settings` preserves `~/.config/codex-tokentools`; unknown flags abort safely; post-install manual `.desktop` edits are preserved):
 
